@@ -14,16 +14,21 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Create Flutter app and add sources
+      - name: Build APK
+        shell: bash
         run: |
-          flutter create app --platforms=android --project-name lumiere
-          cp lib/main.dart app/lib/main.dart
-          mkdir -p app/shaders && cp shaders/adjust.frag app/shaders/
-          cd app
-          flutter pub add file_picker:^8.1.0 image:^4.2.0
-          sed -i '/uses-material-design: true/a\  shaders:\n    - shaders/adjust.frag' pubspec.yaml
-      - name: Build release APK
-        run: cd app && flutter build apk --release
+          {
+            flutter create app --platforms=android --project-name lumiere
+            cp lib/main.dart app/lib/main.dart
+            mkdir -p app/shaders && cp shaders/adjust.frag app/shaders/
+            cd app
+            flutter pub add file_picker:^8.1.0 image:^4.2.0
+            sed -i '/uses-material-design: true/a\  shaders:\n    - shaders/adjust.frag' pubspec.yaml
+            flutter build apk --release
+          } 2>&1 | tee build.log || {
+            grep -nE "rror|FAILURE|wrong|Exception|main\.dart" build.log | head -25 | while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: lumiere-apk
