@@ -26,7 +26,8 @@ jobs:
             sed -i '/uses-material-design: true/a\  shaders:\n    - shaders/adjust.frag' pubspec.yaml
             flutter build apk --release
           } 2>&1 | tee build.log || {
-            grep -nE "rror|FAILURE|wrong|Exception|main\.dart" build.log | head -25 | while IFS= read -r l; do echo "::error::$l"; done
+            echo "::error::DART: $(grep -E 'main\.dart:[0-9]+' build.log | head -8 | tr '\n' ' ' | cut -c1-1500)"
+            echo "::error::GRADLE: $(grep -A16 'What went wrong' build.log | tr '\n' ' ' | cut -c1-1500)"
             exit 1
           }
       - uses: actions/upload-artifact@v4
