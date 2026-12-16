@@ -17,13 +17,20 @@ void main() => runApp(MaterialApp(
     home: const Editor()));
 
 // Order must match the uniforms in shaders/adjust.frag
-const keys = ['exp', 'con', 'hi', 'sh', 'tmp', 'tint', 'vib', 'sat', 'fade', 'bw', 'vig'];
+const _baseKeys = ['exp', 'con', 'hi', 'sh', 'tmp', 'tint', 'vib', 'sat', 'fade', 'bw', 'vig', 'wh', 'bl', 'cla', 'sha', 'dh'];
+const _hslKeys = [for (var i = 0; i < 6; i++) ...['h$i', 's$i', 'l$i']];
+const _curveKeys = [for (var i = 0; i < 5; i++) 'm$i', for (final ch in ['r', 'g', 'b']) for (var i = 0; i < 5; i++) 'c${ch}$i'];
+const keys = [..._baseKeys, ..._hslKeys, ..._curveKeys];
+const hslColors = ['Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue'];
+const curveChannels = ['RGB', 'Red', 'Green', 'Blue'];
 // key, label, min
 const tools = [
   ('exp', 'Exposure', -100.0), ('con', 'Contrast', -100.0), ('hi', 'Highlights', -100.0),
   ('sh', 'Shadows', -100.0), ('tmp', 'Temp', -100.0), ('tint', 'Tint', -100.0),
   ('vib', 'Vibrance', -100.0), ('sat', 'Saturation', -100.0), ('bw', 'Mono', 0.0),
   ('fade', 'Fade', 0.0), ('vig', 'Vignette', -100.0),
+  ('wh', 'Whites', -100.0), ('bl', 'Blacks', -100.0),
+  ('cla', 'Clarity', -100.0), ('sha', 'Sharpness', 0.0), ('dh', 'Dehaze', 0.0),
 ];
 const presets = <String, Map<String, double>>{
   'Original': {}, 'Warm': {'tmp': 30, 'sat': 10, 'con': 8}, 'Cool': {'tmp': -30, 'tint': 5, 'con': 6},
@@ -110,6 +117,7 @@ class _EditorState extends State<Editor> {
   String fmt = 'jpg';
   double q = 95;
   int size = 0;
+  int hslIndex = 0, curveChannel = 0, curvePoint = 2;
 
   @override
   void initState() {
@@ -126,7 +134,8 @@ class _EditorState extends State<Editor> {
 
   Future<void> open() async {
     final r = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
-    final f = r?.files.single;
+    if (r == null || r.files.isEmpty) return;
+    final f = r.files.single;
     if (f == null || f.bytes == null) return;
     final ext = (f.extension ?? '').toLowerCase();
     if (!allExt.contains(ext)) return toast('Unsupported file type: .$ext');
@@ -141,7 +150,7 @@ class _EditorState extends State<Editor> {
     try {
       final codec = await ui.instantiateImageCodec(bytes);
       image = (await codec.getNextFrame()).image;
-      setState(() { p = full({}); preset = 'Original'; });
+      setState(() { p = full({}); preset = 'Original'; before = false; mode = 'edit'; });
       if (note.isNotEmpty) toast(note);
     } catch (_) {
       toast('Could not open that file');
@@ -149,6 +158,7 @@ class _EditorState extends State<Editor> {
   }
 
   Future<void> save() async {
+    if (image == null || prog == null) return toast('Open a photo and wait for the editor to finish loading');
     final im = image!;
     toast('Saving…');
     final m = math.max(im.width, im.height);
@@ -166,7 +176,7 @@ class _EditorState extends State<Editor> {
   }
 
   void exportSheet() {
-    if (image == null) return toast('Open a photo first');
+    if (image == null || prog == null) return toast('Open a photo first and wait for the editor to finish loading');
     showModalBottomSheet<void>(
         context: context,
         showDragHandle: true,
@@ -245,6 +255,27 @@ class _EditorState extends State<Editor> {
             ])));
   }
 
+  Widget valueSlider(String label, String key, {double min = -100, double max = 100}) {
+    final v = p[key] ?? 0;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 1),
+      child: Row(children: [
+        SizedBox(width: 76, child: Text(label, style: const TextStyle(color: Colors.white60, fontSize: 12))),
+        Expanded(child: Slider(min: min, max: max, value: v.clamp(min, max).toDouble(), onChanged: (x) => setState(() { p[key] = x; preset = ''; }))),
+        SizedBox(width: 38, child: GestureDetector(onTap: () => setState(() => p[key] = 0), child: Text(v.round().toString(), textAlign: TextAlign.right, style: const TextStyle(fontSize: 12)))),
+      ]),
+    );
+  }
+
+  Widget selectorChip(String label, bool selected, VoidCallback onTap) => Padding(
+    padding: const EdgeInsets.only(right: 8),
+    child: ChoiceChip(label: Text(label, style: const TextStyle(fontSize: 11)), selected: selected,
+      selectedColor: accent.withOpacity(.18), labelStyle: TextStyle(color: selected ? accent : Colors.white70),
+      side: BorderSide(color: selected ? accent : Colors.white12), onSelected: (_) => onTap()),
+  );
+
+  String curveKey(int channel, int point) => channel == 0 ? 'm$point' : 'c${['r','g','b'][channel - 1]}$point';
+
   @override
   Widget build(BuildContext context) {
     final ready = image != null && prog != null;
@@ -295,14 +326,34 @@ class _EditorState extends State<Editor> {
                     Expanded(child: Slider(min: tool.$3, max: 100, value: p[cur]!, onChanged: (v) => setState(() { p[cur] = v; preset = ''; }))),
                     GestureDetector(onTap: () => setState(() => p[cur] = 0), child: SizedBox(width: 40, child: Text('${p[cur]!.round()}', textAlign: TextAlign.right))),
                   ])),
+                if (mode == 'hsl') ...[
+                  SizedBox(height: 42, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
+                    for (var i = 0; i < hslColors.length; i++) selectorChip(hslColors[i], hslIndex == i, () => setState(() => hslIndex = i)),
+                  ])),
+                  valueSlider('Hue', 'h$hslIndex'),
+                  valueSlider('Saturation', 's$hslIndex'),
+                  valueSlider('Luminance', 'l$hslIndex'),
+                ],
+                if (mode == 'curves') ...[
+                  SizedBox(height: 42, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
+                    for (var i = 0; i < curveChannels.length; i++) selectorChip(curveChannels[i], curveChannel == i, () => setState(() { curveChannel = i; curvePoint = 2; })),
+                  ])),
+                  SizedBox(height: 38, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
+                    for (var i = 0; i < 5; i++) selectorChip(['0%','25%','50%','75%','100%'][i], curvePoint == i, () => setState(() => curvePoint = i)),
+                  ])),
+                  valueSlider('Curve point', curveKey(curveChannel, curvePoint), min: -100, max: 100),
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2), child: Text('Adjust the selected point vertically. The five points are anchored at 0%, 25%, 50%, 75% and 100% input.', style: TextStyle(color: Colors.white38, fontSize: 10))),
+                ],
                 SizedBox(height: mode == 'edit' ? 54 : 96, child: ListView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     children: mode == 'edit'
                         ? [for (final t in tools) chip(t.$1, t.$2)]
-                        : (ready ? [for (final n in presets.keys) thumb(n)] : []))),
+                        : (mode == 'presets' && ready ? [for (final n in presets.keys) thumb(n)] : []))),
                 Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                   TextButton(onPressed: () => setState(() => mode = 'edit'), child: Text('Edit', style: TextStyle(color: mode == 'edit' ? accent : Colors.white54))),
+                  TextButton(onPressed: () => setState(() => mode = 'hsl'), child: Text('HSL', style: TextStyle(color: mode == 'hsl' ? accent : Colors.white54))),
+                  TextButton(onPressed: () => setState(() => mode = 'curves'), child: Text('Curves', style: TextStyle(color: mode == 'curves' ? accent : Colors.white54))),
                   TextButton(onPressed: () => setState(() => mode = 'presets'), child: Text('Presets', style: TextStyle(color: mode == 'presets' ? accent : Colors.white54))),
                   TextButton(onPressed: () => setState(() { p = full({}); preset = 'Original'; }), child: const Text('Reset', style: TextStyle(color: Colors.white54))),
                 ]),
