@@ -51,6 +51,9 @@ void main() {
   vec2 px = 1.0 / uSize;
   vec3 original = sampleColor(uv);
   vec3 c = original * pow(2.0, uExp / 50.0);
+  // Contrast around a neutral midtone pivot. The slider spans -100..100.
+  float contrastFactor = 1.0 + (uCon / 100.0) * 0.8;
+  c = (c - vec3(0.5)) * contrastFactor + vec3(0.5);
   c.r += uTmp / 100.0 * 0.15;
   c.b -= uTmp / 100.0 * 0.15;
   c.g -= uTint / 100.0 * 0.10;
