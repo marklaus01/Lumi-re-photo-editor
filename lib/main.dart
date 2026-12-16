@@ -6,14 +6,22 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 
-const accent = Color(0xFFF0B84A);
+const accent = Color(0xFFD6B477);
+const panel = Color(0xFF191B20);
+const canvasBg = Color(0xFF101216);
 void main() => runApp(MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
         brightness: Brightness.dark,
         useMaterial3: true,
         colorSchemeSeed: accent,
-        scaffoldBackgroundColor: const Color(0xFF0E0E10)),
+        scaffoldBackgroundColor: canvasBg,
+        sliderTheme: const SliderThemeData(
+          activeTrackColor: accent, thumbColor: accent, overlayColor: Color(0x22D6B477),
+          inactiveTrackColor: Color(0xFF3A3D44), trackHeight: 3,
+        ),
+        appBarTheme: const AppBarTheme(backgroundColor: canvasBg, elevation: 0),
+        snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating)),
     home: const Editor()));
 
 // Order must match the uniforms in shaders/adjust.frag
@@ -105,11 +113,13 @@ Uint8List _encode(Map<String, dynamic> m) {
 
 class _P extends CustomPainter {
   final void Function(Canvas, Size) fn;
-  _P(this.fn);
+  final Object repaintKey;
+  _P(this.fn, {required this.repaintKey});
   @override
   void paint(Canvas c, Size s) => fn(c, s);
+  // Avoid rerunning the fragment shader when the preview inputs have not changed.
   @override
-  bool shouldRepaint(_P o) => true;
+  bool shouldRepaint(_P oldDelegate) => repaintKey != oldDelegate.repaintKey;
 }
 
 class Editor extends StatefulWidget {
@@ -335,9 +345,9 @@ class _EditorState extends State<Editor> {
             margin: const EdgeInsets.only(right: 8),
             padding: const EdgeInsets.symmetric(vertical: 8),
             decoration: BoxDecoration(
-                color: const Color(0xFF0E0E10),
+                color: const Color(0xFF24272E),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: sel ? accent : Colors.white12)),
+                border: Border.all(color: sel ? accent : const Color(0xFF353941))),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               Text(n, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: sel ? accent : null)),
               Text('${p[k]!.round()}', style: TextStyle(fontSize: 11, color: ch ? accent : Colors.white54)),
@@ -359,7 +369,7 @@ class _EditorState extends State<Editor> {
                       borderRadius: BorderRadius.circular(8),
                       child: SizedBox(height: 64, child: AspectRatio(
                           aspectRatio: ar,
-                          child: CustomPaint(painter: _P((c, s) => drawShader(c, s, image!, prog!, full(presets[n]!)))))))),
+                          child: CustomPaint(painter: _P((c, s) => drawShader(c, s, image!, prog!, full(presets[n]!)), repaintKey: Object.hash(image!.width, image!.height, prog.hashCode, n))))))),
               const SizedBox(height: 4),
               Text(n, style: const TextStyle(fontSize: 12, color: Colors.white54)),
             ])));
@@ -384,6 +394,19 @@ class _EditorState extends State<Editor> {
       side: BorderSide(color: selected ? accent : Colors.white12), onSelected: (_) => onTap()),
   );
 
+  Widget _modeButton(String value, String label, IconData icon) {
+    final selected = mode == value;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => setState(() => mode = value),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+        decoration: BoxDecoration(color: selected ? accent.withOpacity(.13) : Colors.transparent, borderRadius: BorderRadius.circular(12), border: Border.all(color: selected ? accent.withOpacity(.45) : Colors.transparent)),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 18, color: selected ? accent : Colors.white54), const SizedBox(height: 3), Text(label, style: TextStyle(fontSize: 10, fontWeight: selected ? FontWeight.w700 : FontWeight.w500, color: selected ? accent : Colors.white54))]),
+      ),
+    );
+  }
+
   String curveKey(int channel, int point) => channel == 0 ? 'm$point' : 'c${['r','g','b'][channel - 1]}$point';
 
   @override
@@ -393,16 +416,23 @@ class _EditorState extends State<Editor> {
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
-          SizedBox(height: 52, child: Row(children: [
-            IconButton(icon: const Icon(Icons.folder_open), onPressed: open),
-            const Expanded(child: Center(child: Text('Lumière', style: TextStyle(fontWeight: FontWeight.w600, letterSpacing: .4)))),
-            Listener(
-                onPointerDown: (_) => setState(() => before = true),
-                onPointerUp: (_) => setState(() => before = false),
-                onPointerCancel: (_) => setState(() => before = false),
-                child: Padding(padding: const EdgeInsets.all(10), child: Icon(Icons.compare, color: before ? accent : null))),
-            Padding(padding: const EdgeInsets.only(right: 10), child: FilledButton(onPressed: exportSheet, child: const Text('Save'))),
-          ])),
+          Container(
+            height: 62,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF292C33)))),
+            child: Row(children: [
+              Container(width: 34, height: 34, decoration: BoxDecoration(color: accent.withOpacity(.14), borderRadius: BorderRadius.circular(11)), child: const Icon(Icons.camera_alt_rounded, color: accent, size: 19)),
+              const SizedBox(width: 11),
+              const Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('LUMIÈRE', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, letterSpacing: 2.0)),
+                Text('PHOTO STUDIO', style: TextStyle(fontSize: 9, color: Colors.white38, letterSpacing: 1.7)),
+              ])),
+              IconButton(tooltip: 'Open photo', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add_photo_alternate_outlined), onPressed: open),
+              const SizedBox(width: 4),
+              const SizedBox(width: 6),
+              FilledButton.icon(onPressed: exportSheet, icon: const Icon(Icons.file_download_outlined, size: 17), label: const Text('Export'), style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11), backgroundColor: accent, foregroundColor: const Color(0xFF171717))),
+            ]),
+          ),
           Expanded(
               child: Center(
                   child: ready
@@ -410,7 +440,7 @@ class _EditorState extends State<Editor> {
                           onPointerDown: (_) => setState(() => before = true),
                           onPointerUp: (_) => setState(() => before = false),
                           onPointerCancel: (_) => setState(() => before = false),
-                          child: Padding(padding: const EdgeInsets.fromLTRB(10, 4, 10, 10), child: AspectRatio(
+                          child: Padding(padding: const EdgeInsets.fromLTRB(18, 16, 18, 18), child: DecoratedBox(decoration: BoxDecoration(color: const Color(0xFF08090B), borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFF292C33))), child: Padding(padding: const EdgeInsets.all(10), child: AspectRatio(
                               aspectRatio: image!.width / image!.height,
                               child: CustomPaint(painter: _P((c, s) {
                                 if (before) {
@@ -418,7 +448,7 @@ class _EditorState extends State<Editor> {
                                 } else {
                                   drawShader(c, s, image!, prog!, p);
                                 }
-                              })))))
+                              }, repaintKey: Object.hash(image!.hashCode, prog.hashCode, before, Object.hashAll(p.entries.map((e) => Object.hash(e.key, e.value)))))))))))
                       : Column(mainAxisSize: MainAxisSize.min, children: [
                           const Text('◐', style: TextStyle(fontSize: 44, color: Colors.white54)),
                           const SizedBox(height: 8),
@@ -436,12 +466,12 @@ class _EditorState extends State<Editor> {
                             OutlinedButton(onPressed: _loadShader, child: const Text('Retry photo engine')),
                         ]))),
           Container(
-              color: const Color(0xFF17171A),
-              padding: const EdgeInsets.only(top: 6, bottom: 4),
+              decoration: const BoxDecoration(color: panel, border: Border(top: BorderSide(color: Color(0xFF30333A))), borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+              padding: const EdgeInsets.only(top: 12, bottom: 8),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 if (mode == 'edit')
                   Padding(padding: const EdgeInsets.symmetric(horizontal: 18), child: Row(children: [
-                    SizedBox(width: 86, child: Text(tool.$2, style: const TextStyle(color: Colors.white54))),
+                    SizedBox(width: 86, child: Text(tool.$2, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600))),
                     Expanded(child: Slider(min: tool.$3, max: 100, value: p[cur]!, onChanged: (v) => setState(() { p[cur] = v; preset = ''; }))),
                     GestureDetector(onTap: () => setState(() => p[cur] = 0), child: SizedBox(width: 40, child: Text('${p[cur]!.round()}', textAlign: TextAlign.right))),
                   ])),
@@ -469,13 +499,11 @@ class _EditorState extends State<Editor> {
                     children: mode == 'edit'
                         ? [for (final t in tools) chip(t.$1, t.$2)]
                         : (mode == 'presets' && ready ? [for (final n in presets.keys) thumb(n)] : []))),
-                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  TextButton(onPressed: () => setState(() => mode = 'edit'), child: Text('Edit', style: TextStyle(color: mode == 'edit' ? accent : Colors.white54))),
-                  TextButton(onPressed: () => setState(() => mode = 'hsl'), child: Text('HSL', style: TextStyle(color: mode == 'hsl' ? accent : Colors.white54))),
-                  TextButton(onPressed: () => setState(() => mode = 'curves'), child: Text('Curves', style: TextStyle(color: mode == 'curves' ? accent : Colors.white54))),
-                  TextButton(onPressed: () => setState(() => mode = 'presets'), child: Text('Presets', style: TextStyle(color: mode == 'presets' ? accent : Colors.white54))),
-                  TextButton(onPressed: () => setState(() { p = full({}); preset = 'Original'; }), child: const Text('Reset', style: TextStyle(color: Colors.white54))),
-                ]),
+                Padding(padding: const EdgeInsets.fromLTRB(10, 4, 10, 2), child: Row(children: [
+                  for (final entry in [('edit', 'Tune', Icons.tune_rounded), ('hsl', 'Color', Icons.palette_outlined), ('curves', 'Curves', Icons.show_chart_rounded), ('presets', 'Looks', Icons.auto_awesome_outlined)])
+                    Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: _modeButton(entry.$1, entry.$2, entry.$3))),
+                  IconButton(tooltip: 'Reset all adjustments', onPressed: () => setState(() { p = full({}); preset = 'Original'; }), icon: const Icon(Icons.restart_alt_rounded, color: Colors.white54)),
+                ])),
               ])),
         ]),
       ),
