@@ -20,3 +20,19 @@ Replace these files together:
 ## Validation
 - Source and archive integrity checks were performed.
 - Flutter/Dart SDK was not available in this environment, so this package has NOT been compiled or device-tested. Run GitHub Actions before installing.
+
+
+## Crop and social export
+The Crop control selects a centered aspect-ratio crop that is applied when exporting. Export includes social presets: Instagram square/portrait, Story/Reel, Facebook landscape, YouTube thumbnail and Pinterest pin. This is a centered preset crop, not yet a draggable freeform crop frame.
+
+### Social export quality recommendations
+When a social-media preset is selected, Export displays the exact output dimensions and a suggested JPEG quality. Standard social dimensions default to quality 90%; larger outputs default to 92%. Users can apply the recommendation or manually adjust JPEG quality. PNG remains lossless and does not use the JPEG quality setting. The selected social output dimensions determine the crop ratio before resizing, avoiding stretched output.
+
+## Professional Curves
+The Curves workspace now provides a draggable five-anchor graph for RGB master and individual RGB channels. Drag points vertically; use Reset to restore the selected channel. The shader uses smooth cubic interpolation. The graph is not a freeform unlimited-point curve editor.
+
+Build and test with GitHub Actions before release.
+
+
+## UI refinement
+This update improves control hierarchy, adjustment tile legibility, active tool navigation, and panel labeling. Existing editing features and shader/workflow files are retained. Flutter compilation and device validation are still required.
