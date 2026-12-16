@@ -1,38 +1,18 @@
-# Lumière repair package
+# Lumière Professional Workspace Update
 
-This package is based on the uploaded `Lumi-re-photo-editor-main` source.
+## Included
+- Dedicated Light, Color, Detail, and Effects adjustment groups.
+- Scrollable workspace navigation: Light, Color, Detail, Effects, HSL, Curves, Looks, Crop.
+- Automatic selection of a valid adjustment when switching groups.
+- Existing image preview, zoom/pan, quarter-turn rotation, crop-ratio export, social-media dimensions, and JPEG quality recommendation retained.
 
-## Changes
-- Pinch-to-zoom and pan in the image preview (1x to 5x).
-- Rotate left/right in 90-degree increments.
-- Reset zoom and rotation.
-- Export applies the selected quarter-turn rotation and uses the correct swapped dimensions.
-- Long-press on the image compares the unadjusted original with the edited preview; normal touch gestures remain available for navigation.
+## Existing limitations (not implemented by this update)
+- RAW files still load their embedded JPEG preview; this is not sensor RAW development.
+- Crop ratios are centered export crops, not a draggable freeform crop frame.
+- No offline AI inference, subject masking, generative removal, lens-profile correction, perspective correction, or advanced color-grading engine is added here.
+- The source archive is a lightweight repair package and does not include a complete Flutter project or `pubspec.yaml`; the repository workflow generates the Android project.
 
-## Replace in GitHub
-Replace these files together:
-1. `lib/main.dart`
-2. `CHANGELOG.md`
-3. `README-REPAIR.md`
+## Apply
+Replace `lib/main.dart`, `CHANGELOG.md`, and `README-REPAIR.md` in the repository. Keep `shaders/adjust.frag` and `.github/workflows/build-apk.yml` unchanged.
 
-`shaders/adjust.frag` and `.github/workflows/build-apk.yml` are unchanged and can remain as they are.
-
-## Validation
-- Source and archive integrity checks were performed.
-- Flutter/Dart SDK was not available in this environment, so this package has NOT been compiled or device-tested. Run GitHub Actions before installing.
-
-
-## Crop and social export
-The Crop control selects a centered aspect-ratio crop that is applied when exporting. Export includes social presets: Instagram square/portrait, Story/Reel, Facebook landscape, YouTube thumbnail and Pinterest pin. This is a centered preset crop, not yet a draggable freeform crop frame.
-
-### Social export quality recommendations
-When a social-media preset is selected, Export displays the exact output dimensions and a suggested JPEG quality. Standard social dimensions default to quality 90%; larger outputs default to 92%. Users can apply the recommendation or manually adjust JPEG quality. PNG remains lossless and does not use the JPEG quality setting. The selected social output dimensions determine the crop ratio before resizing, avoiding stretched output.
-
-## Professional Curves
-The Curves workspace now provides a draggable five-anchor graph for RGB master and individual RGB channels. Drag points vertically; use Reset to restore the selected channel. The shader uses smooth cubic interpolation. The graph is not a freeform unlimited-point curve editor.
-
-Build and test with GitHub Actions before release.
-
-
-## UI refinement
-This update improves control hierarchy, adjustment tile legibility, active tool navigation, and panel labeling. Existing editing features and shader/workflow files are retained. Flutter compilation and device validation are still required.
+Run GitHub Actions after committing. This archive was checked for ZIP integrity and source consistency, but Flutter compilation and device testing have not been performed in this environment.
