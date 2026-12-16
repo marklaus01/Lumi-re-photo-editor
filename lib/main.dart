@@ -205,7 +205,7 @@ class _EditorState extends State<Editor> {
   bool shaderLoading = true;
   ui.Image? image;
   Map<String, double> p = full({});
-  String cur = 'exp', mode = 'edit', preset = 'Original';
+  String cur = 'exp', mode = 'light', preset = 'Original';
   bool before = false;
   String fmt = 'jpg';
   double q = 95;
@@ -302,7 +302,7 @@ class _EditorState extends State<Editor> {
         p = full({});
         preset = 'Original';
         before = false;
-        mode = 'edit';
+        mode = 'light';
         rotationTurns = 0;
         cropPreset = 'Free';
         socialW = 0; socialH = 0;
@@ -614,6 +614,29 @@ class _EditorState extends State<Editor> {
       side: BorderSide(color: selected ? accent : Colors.white12), onSelected: (_) => onTap()),
   );
 
+  static const Map<String, List<String>> _toolGroups = {
+    'light': ['exp', 'con', 'hi', 'sh', 'wh', 'bl'],
+    'color': ['tmp', 'tint', 'vib', 'sat', 'bw'],
+    'detail': ['cla', 'sha'],
+    'effects': ['dh', 'fade', 'vig'],
+  };
+
+  List<(String, String, double)> _visibleTools() {
+    final allowed = _toolGroups[mode];
+    if (allowed == null) return const [];
+    return tools.where((tool) => allowed.contains(tool.$1)).toList();
+  }
+
+  void _selectWorkspace(String value) {
+    setState(() {
+      mode = value;
+      final available = _visibleTools();
+      if (available.isNotEmpty && !available.any((tool) => tool.$1 == cur)) {
+        cur = available.first.$1;
+      }
+    });
+  }
+
   Widget _modeButton(String value, String label, IconData icon) {
     final selected = mode == value;
     return Semantics(
@@ -621,7 +644,7 @@ class _EditorState extends State<Editor> {
       selected: selected,
       child: InkWell(
         borderRadius: BorderRadius.circular(13),
-        onTap: () => setState(() => mode = value),
+        onTap: () => _selectWorkspace(value),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 3),
@@ -701,7 +724,8 @@ class _EditorState extends State<Editor> {
   @override
   Widget build(BuildContext context) {
     final ready = image != null && prog != null;
-    final tool = tools.firstWhere((t) => t.$1 == cur);
+    final visibleTools = _visibleTools();
+    final tool = tools.firstWhere((t) => t.$1 == cur, orElse: () => visibleTools.isNotEmpty ? visibleTools.first : tools.first);
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
@@ -834,13 +858,13 @@ class _EditorState extends State<Editor> {
                     padding: const EdgeInsets.fromLTRB(18, 0, 18, 7),
                     child: Row(children: [
                       Expanded(child: Text(
-                        {'edit': 'LIGHT & DETAIL', 'hsl': 'COLOR MIXER', 'curves': 'TONE CURVES', 'crop': 'COMPOSITION'}[mode] ?? 'EDITING',
+                        {'light': 'LIGHT', 'color': 'COLOR', 'detail': 'DETAIL', 'effects': 'EFFECTS', 'hsl': 'COLOR MIXER', 'curves': 'TONE CURVES', 'crop': 'COMPOSITION', 'presets': 'LOOKS'}[mode] ?? 'EDITING',
                         style: const TextStyle(fontSize: 10, letterSpacing: 1.35, color: Colors.white54, fontWeight: FontWeight.w700),
                       )),
-                      if (mode == 'edit') Text('ADJUSTMENTS', style: TextStyle(fontSize: 9, letterSpacing: 1.1, color: accent.withOpacity(.75), fontWeight: FontWeight.w700)),
+                      if (_toolGroups.containsKey(mode)) Text('ADJUSTMENTS', style: TextStyle(fontSize: 9, letterSpacing: 1.1, color: accent.withOpacity(.75), fontWeight: FontWeight.w700)),
                     ]),
                   ),
-                if (mode == 'edit')
+                if (_toolGroups.containsKey(mode))
                   Padding(padding: const EdgeInsets.symmetric(horizontal: 18), child: Row(children: [
                     SizedBox(width: 86, child: Text(tool.$2, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600))),
                     Expanded(child: Slider(min: tool.$3, max: 100, value: p[cur]!, onChanged: (v) => setState(() { p[cur] = v; preset = ''; }))),
@@ -860,17 +884,46 @@ class _EditorState extends State<Editor> {
                   ])),
                   _curveEditor(),
                 ],
-                SizedBox(height: mode == 'edit' ? 54 : (mode == 'crop' ? 44 : 96), child: ListView(
+                SizedBox(height: _toolGroups.containsKey(mode) ? 54 : (mode == 'crop' ? 44 : 96), child: ListView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
-                    children: mode == 'edit'
-                        ? [for (final t in tools) chip(t.$1, t.$2)]
+                    children: _toolGroups.containsKey(mode)
+                        ? [for (final t in visibleTools) chip(t.$1, t.$2)]
                         : (mode == 'presets' && ready ? [for (final n in presets.keys) thumb(n)] : []))),
-                Padding(padding: const EdgeInsets.fromLTRB(10, 4, 10, 2), child: Row(children: [
-                  for (final entry in [('edit', 'Tune', Icons.tune_rounded), ('hsl', 'Color', Icons.palette_outlined), ('curves', 'Curves', Icons.show_chart_rounded), ('presets', 'Looks', Icons.auto_awesome_outlined), ('crop', 'Crop', Icons.crop_rounded)])
-                    Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: _modeButton(entry.$1, entry.$2, entry.$3))),
-                  IconButton(tooltip: 'Reset all adjustments', onPressed: () => setState(() { p = full({}); preset = 'Original'; }), icon: const Icon(Icons.restart_alt_rounded, color: Colors.white54)),
-                ])),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
+                  child: Row(children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 58,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            for (final entry in [
+                              ('light', 'Light', Icons.wb_sunny_outlined),
+                              ('color', 'Color', Icons.palette_outlined),
+                              ('detail', 'Detail', Icons.center_focus_strong_outlined),
+                              ('effects', 'Effects', Icons.auto_awesome_outlined),
+                              ('hsl', 'HSL', Icons.tune_rounded),
+                              ('curves', 'Curves', Icons.show_chart_rounded),
+                              ('presets', 'Looks', Icons.collections_outlined),
+                              ('crop', 'Crop', Icons.crop_rounded),
+                            ])
+                              SizedBox(width: 76, child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 2),
+                                child: _modeButton(entry.$1, entry.$2, entry.$3),
+                              )),
+                          ],
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Reset all adjustments',
+                      onPressed: () => setState(() { p = full({}); preset = 'Original'; }),
+                      icon: const Icon(Icons.restart_alt_rounded, color: Colors.white54),
+                    ),
+                  ]),
+                ),
               ])),
         ]),
       ),
