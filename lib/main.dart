@@ -140,6 +140,8 @@ class _EditorState extends State<Editor> {
   double q = 95;
   int size = 0;
   int hslIndex = 0, curveChannel = 0, curvePoint = 2;
+  int rotationTurns = 0;
+  final TransformationController _viewTransform = TransformationController();
 
   @override
   void initState() {
@@ -174,6 +176,7 @@ class _EditorState extends State<Editor> {
   @override
   void dispose() {
     image?.dispose();
+    _viewTransform.dispose();
     super.dispose();
   }
 
@@ -226,6 +229,8 @@ class _EditorState extends State<Editor> {
         preset = 'Original';
         before = false;
         mode = 'edit';
+        rotationTurns = 0;
+        _viewTransform.value = Matrix4.identity();
       });
       previous?.dispose();
       if (note.isNotEmpty) toast(note);
@@ -244,10 +249,12 @@ class _EditorState extends State<Editor> {
     ui.Image? rendered;
     try {
       final im = image!;
-      final m = math.max(im.width, im.height);
-      final sc = (size > 0 && size < m) ? size / m : 1.0;
-      final w = math.max(1, (im.width * sc).round());
-      final h = math.max(1, (im.height * sc).round());
+      final sourceLongEdge = math.max(im.width, im.height);
+      final sc = (size > 0 && size < sourceLongEdge) ? size / sourceLongEdge : 1.0;
+      final sourceW = math.max(1, (im.width * sc).round());
+      final sourceH = math.max(1, (im.height * sc).round());
+      final w = rotationTurns.isOdd ? sourceH : sourceW;
+      final h = rotationTurns.isOdd ? sourceW : sourceH;
       final pixelCount = w * h;
       // Raw RGBA output alone needs 4 bytes per pixel; allow large files but
       // stop obviously unsafe allocations before the renderer crashes.
@@ -258,7 +265,13 @@ class _EditorState extends State<Editor> {
 
       toast('Rendering photo…');
       final recorder = ui.PictureRecorder();
-      drawShader(Canvas(recorder), Size(w.toDouble(), h.toDouble()), im, prog!, p);
+      final exportCanvas = Canvas(recorder);
+      if (rotationTurns != 0) {
+        exportCanvas.translate(w / 2.0, h / 2.0);
+        exportCanvas.rotate(rotationTurns * math.pi / 2.0);
+        exportCanvas.translate(-sourceW / 2.0, -sourceH / 2.0);
+      }
+      drawShader(exportCanvas, Size(sourceW.toDouble(), sourceH.toDouble()), im, prog!, p);
       picture = recorder.endRecording();
       rendered = await picture.toImage(w, h);
 
@@ -293,6 +306,13 @@ class _EditorState extends State<Editor> {
       rendered?.dispose();
       picture?.dispose();
     }
+  }
+
+  void rotateLeft() => setState(() => rotationTurns = (rotationTurns + 3) % 4);
+  void rotateRight() => setState(() => rotationTurns = (rotationTurns + 1) % 4);
+  void resetView() {
+    _viewTransform.value = Matrix4.identity();
+    setState(() => rotationTurns = 0);
   }
 
   void exportSheet() {
@@ -436,26 +456,91 @@ class _EditorState extends State<Editor> {
           Expanded(
               child: Center(
                   child: ready
-                      ? Listener(
-                          onPointerDown: (_) => setState(() => before = true),
-                          onPointerUp: (_) => setState(() => before = false),
-                          onPointerCancel: (_) => setState(() => before = false),
-                          child: Padding(padding: const EdgeInsets.fromLTRB(18, 16, 18, 18), child: DecoratedBox(decoration: BoxDecoration(color: const Color(0xFF08090B), borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFF292C33))), child: Padding(padding: const EdgeInsets.all(10), child: AspectRatio(
-                              aspectRatio: image!.width / image!.height,
-                              child: CustomPaint(painter: _P((c, s) {
-                                if (before) {
-                                  c.drawImageRect(image!, Rect.fromLTWH(0, 0, image!.width.toDouble(), image!.height.toDouble()), Offset.zero & s, Paint());
-                                } else {
-                                  drawShader(c, s, image!, prog!, p);
-                                }
-                              }, repaintKey: Object.hash(image!.hashCode, prog.hashCode, before, Object.hashAll(p.entries.map((e) => Object.hash(e.key, e.value)))))))))))
+                      ? Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF08090B),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: const Color(0xFF30333A)),
+                            ),
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: InteractiveViewer(
+                                    transformationController: _viewTransform,
+                                    minScale: 1,
+                                    maxScale: 5,
+                                    panEnabled: true,
+                                    scaleEnabled: true,
+                                    boundaryMargin: const EdgeInsets.all(80),
+                                    child: Center(
+                                      child: GestureDetector(
+                                        onLongPressStart: (_) => setState(() => before = true),
+                                        onLongPressEnd: (_) => setState(() => before = false),
+                                        child: RotatedBox(
+                                          quarterTurns: rotationTurns,
+                                          child: AspectRatio(
+                                            aspectRatio: image!.width / image!.height,
+                                            child: CustomPaint(
+                                              painter: _P((c, s) {
+                                                if (before) {
+                                                  c.drawImageRect(
+                                                    image!,
+                                                    Rect.fromLTWH(0, 0, image!.width.toDouble(), image!.height.toDouble()),
+                                                    Offset.zero & s,
+                                                    Paint(),
+                                                  );
+                                                } else {
+                                                  drawShader(c, s, image!, prog!, p);
+                                                }
+                                              }, repaintKey: Object.hash(
+                                                image!.hashCode, prog.hashCode, before, rotationTurns,
+                                                Object.hashAll(p.entries.map((e) => Object.hash(e.key, e.value))),
+                                              )),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 10, right: 10,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(color: const Color(0xCC191B20), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white12)),
+                                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                      IconButton(tooltip: 'Rotate left', onPressed: rotateLeft, icon: const Icon(Icons.rotate_left_rounded, color: accent)),
+                                      IconButton(tooltip: 'Rotate right', onPressed: rotateRight, icon: const Icon(Icons.rotate_right_rounded, color: accent)),
+                                      IconButton(tooltip: 'Reset view and rotation', onPressed: resetView, icon: const Icon(Icons.fit_screen_rounded, color: Colors.white70)),
+                                    ]),
+                                  ),
+                                ),
+                                Positioned(
+                                  bottom: 10, left: 10,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(color: const Color(0xCC191B20), borderRadius: BorderRadius.circular(20)),
+                                    child: ValueListenableBuilder<Matrix4>(
+                                      valueListenable: _viewTransform,
+                                      builder: (context, matrix, child) => Text(
+                                        '${(matrix.getMaxScaleOnAxis() * 100).round()}%  ·  Hold to compare',
+                                        style: const TextStyle(fontSize: 10, color: Colors.white70),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
                       : Column(mainAxisSize: MainAxisSize.min, children: [
                           const Text('◐', style: TextStyle(fontSize: 44, color: Colors.white54)),
                           const SizedBox(height: 8),
                           Text(
                             shaderLoading
                                 ? 'Preparing photo engine…'
-                                : (shaderError ?? 'Edit photos with pro tools.\nFree, private, on your phone.'),
+                                : (shaderError ?? 'A considered workspace for your photography.\nPrivate editing, crafted with precision.'),
                             textAlign: TextAlign.center,
                             style: const TextStyle(color: Colors.white54),
                           ),
