@@ -41,3 +41,7 @@ Validation: ZIP integrity and source-level checks only; Flutter/GLSL compilation
 - Improved slider value reset controls and readability.
 - Added contextual editing section labels.
 - Refined tool navigation spacing, selected states, and workspace header typography.
+
+
+### Build fix
+- Replaced invalid Flutter color constant `Colors.white45` with `Colors.white54` in the curve editor helper text.
