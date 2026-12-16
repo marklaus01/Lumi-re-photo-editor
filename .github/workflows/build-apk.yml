@@ -16,6 +16,8 @@ jobs:
           channel: stable
       - name: Build APK
         shell: bash
+        env:
+          GRADLE_OPTS: -Dorg.gradle.internal.http.connectionTimeout=90000 -Dorg.gradle.internal.http.socketTimeout=90000 -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=1000
         run: |
           {
             flutter --version
@@ -39,10 +41,10 @@ jobs:
             FP=${FP#file://}
             if [ -d "$FP/android" ]; then sed -i -E 's/compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+/compileSdk 36/' "$FP"/android/build.gradle*; fi
             grep -n compileSdk "$FP"/android/build.gradle* || true
-            flutter build apk --release
+            ok=0; for i in 1 2 3; do if flutter build apk --release; then ok=1; break; fi; echo "retry $i after network error"; sleep 45; done; [ "$ok" = 1 ]
           } 2>&1 | tee build.log || {
             echo "::error::DART: $(grep -E '\.dart:[0-9]+|Error:' build.log | head -10 | tr '\n' ' ' | cut -c1-1500)"
-            echo "::error::GRADLE: $(grep -A24 'What went wrong' build.log | tr '\n' ' ' | cut -c1-2000)"
+            echo "::error::GRADLE: $(grep -A24 'What went wrong' build.log | tail -n 40 | tr '\n' ' ' | cut -c1-2000)"
             exit 1
           }
       - uses: actions/upload-artifact@v4
