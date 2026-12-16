@@ -691,7 +691,7 @@ class _EditorState extends State<Editor> {
         Row(children: [
           const Icon(Icons.touch_app_outlined, size: 14, color: Colors.white38),
           const SizedBox(width: 6),
-          const Expanded(child: Text('Drag a control point vertically to reshape the curve.', style: TextStyle(fontSize: 10, color: Colors.white45))),
+          const Expanded(child: Text('Drag a control point vertically to reshape the curve.', style: TextStyle(fontSize: 10, color: Colors.white54))),
           Text('${(p[curveKey(curveChannel,curvePoint)] ?? 0).round()}', style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w700)),
         ]),
       ]),
