@@ -18,16 +18,31 @@ jobs:
         shell: bash
         run: |
           {
+            flutter --version
+            mkdir -p ~/.gradle/init.d
+            printf '%s\n' \
+              'allprojects {' \
+              '  afterEvaluate { p ->' \
+              '    def a = p.extensions.findByName("android")' \
+              '    if (a != null && p.name != "app") {' \
+              '      try { a.compileSdkVersion(36) } catch (Throwable t) { try { a.compileSdk = 36 } catch (Throwable t2) { } }' \
+              '    }' \
+              '  }' \
+              '}' > ~/.gradle/init.d/sdk.gradle
             flutter create app --platforms=android --project-name lumiere
             cp lib/main.dart app/lib/main.dart
             mkdir -p app/shaders && cp shaders/adjust.frag app/shaders/
             cd app
             flutter pub add file_picker:^8.1.0 image:^4.2.0
             sed -i '/uses-material-design: true/a\  shaders:\n    - shaders/adjust.frag' pubspec.yaml
+            FP=$(python3 -c "import json;print([p['rootUri'] for p in json.load(open('.dart_tool/package_config.json'))['packages'] if p['name']=='file_picker'][0])")
+            FP=${FP#file://}
+            if [ -d "$FP/android" ]; then sed -i -E 's/compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+/compileSdk 36/' "$FP"/android/build.gradle*; fi
+            grep -n compileSdk "$FP"/android/build.gradle* || true
             flutter build apk --release
           } 2>&1 | tee build.log || {
-            echo "::error::DART: $(grep -E 'main\.dart:[0-9]+' build.log | head -8 | tr '\n' ' ' | cut -c1-1500)"
-            echo "::error::GRADLE: $(grep -A16 'What went wrong' build.log | tr '\n' ' ' | cut -c1-1500)"
+            echo "::error::DART: $(grep -E '\.dart:[0-9]+|Error:' build.log | head -10 | tr '\n' ' ' | cut -c1-1500)"
+            echo "::error::GRADLE: $(grep -A24 'What went wrong' build.log | tr '\n' ' ' | cut -c1-2000)"
             exit 1
           }
       - uses: actions/upload-artifact@v4
