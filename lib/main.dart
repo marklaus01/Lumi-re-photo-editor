@@ -88,9 +88,19 @@ Uint8List? rawJpeg(Uint8List b) {
 }
 
 Uint8List _encode(Map<String, dynamic> m) {
+  // Make a zero-offset, exact-length view before passing the ByteBuffer to
+  // package:image. This avoids accidentally exposing unrelated bytes from a
+  // larger backing buffer.
+  final rgba = Uint8List.fromList(m['b'] as Uint8List);
+  final expectedLength = (m['w'] as int) * (m['h'] as int) * 4;
+  if (rgba.length != expectedLength) {
+    throw ArgumentError('Unexpected RGBA buffer length');
+  }
   final im = img.Image.fromBytes(
-      width: m['w'], height: m['h'], bytes: (m['b'] as Uint8List).buffer, numChannels: 4);
-  return m['png'] == true ? img.encodePng(im) : img.encodeJpg(im, quality: m['q']);
+      width: m['w'], height: m['h'], bytes: rgba.buffer, numChannels: 4);
+  return m['png'] == true
+      ? img.encodePng(im)
+      : img.encodeJpg(im, quality: (m['q'] as int).clamp(1, 100).toInt());
 }
 
 class _P extends CustomPainter {
@@ -110,6 +120,8 @@ class Editor extends StatefulWidget {
 
 class _EditorState extends State<Editor> {
   ui.FragmentProgram? prog;
+  String? shaderError;
+  bool shaderLoading = true;
   ui.Image? image;
   Map<String, double> p = full({});
   String cur = 'exp', mode = 'edit', preset = 'Original';
@@ -122,7 +134,37 @@ class _EditorState extends State<Editor> {
   @override
   void initState() {
     super.initState();
-    ui.FragmentProgram.fromAsset('shaders/adjust.frag').then((v) => setState(() => prog = v));
+    _loadShader();
+  }
+
+  Future<void> _loadShader() async {
+    if (mounted) {
+      setState(() {
+        shaderLoading = true;
+        shaderError = null;
+      });
+    }
+    try {
+      final loaded = await ui.FragmentProgram.fromAsset('shaders/adjust.frag');
+      if (!mounted) return;
+      setState(() {
+        prog = loaded;
+        shaderLoading = false;
+        shaderError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        shaderLoading = false;
+        shaderError = 'Photo effects could not be initialized. Please restart the app or reinstall the latest build.';
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    image?.dispose();
+    super.dispose();
   }
 
   void toast(String t) {
@@ -133,46 +175,114 @@ class _EditorState extends State<Editor> {
   }
 
   Future<void> open() async {
-    final r = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
-    if (r == null || r.files.isEmpty) return;
-    final f = r.files.single;
-    if (f == null || f.bytes == null) return;
-    final ext = (f.extension ?? '').toLowerCase();
-    if (!allExt.contains(ext)) return toast('Unsupported file type: .$ext');
-    var bytes = f.bytes!;
-    var note = '';
-    if (rawExt.contains((f.extension ?? '').toLowerCase())) {
-      final j = rawJpeg(bytes);
-      if (j == null) return toast('No preview found in this RAW file');
-      bytes = j;
-      note = 'RAW preview loaded';
-    }
     try {
+      final r = await FilePicker.platform.pickFiles(
+          type: FileType.any, withData: true);
+      if (r == null || r.files.isEmpty) return;
+      final f = r.files.single;
+      final bytesFromPicker = f.bytes;
+      if (bytesFromPicker == null || bytesFromPicker.isEmpty) {
+        return toast('Could not read the selected file');
+      }
+      final ext = (f.extension ?? '').toLowerCase();
+      if (!allExt.contains(ext)) return toast('Unsupported file type: .$ext');
+
+      var bytes = bytesFromPicker;
+      var note = '';
+      if (rawExt.contains(ext)) {
+        final j = rawJpeg(bytes);
+        if (j == null) return toast('No embedded JPEG preview found in this RAW file');
+        bytes = j;
+        note = 'RAW embedded JPEG preview loaded — sensor RAW development is not available yet';
+      }
+
       final codec = await ui.instantiateImageCodec(bytes);
-      image = (await codec.getNextFrame()).image;
-      setState(() { p = full({}); preset = 'Original'; before = false; mode = 'edit'; });
+      ui.Image decoded;
+      try {
+        final frame = await codec.getNextFrame();
+        decoded = frame.image;
+      } finally {
+        codec.dispose();
+      }
+
+      if (!mounted) {
+        decoded.dispose();
+        return;
+      }
+      final previous = image;
+      setState(() {
+        image = decoded;
+        p = full({});
+        preset = 'Original';
+        before = false;
+        mode = 'edit';
+      });
+      previous?.dispose();
       if (note.isNotEmpty) toast(note);
-    } catch (_) {
-      toast('Could not open that file');
+    } catch (e, st) {
+      debugPrint('Lumière image-open error: $e\n$st');
+      toast('Could not open that photo. Try a supported JPG or PNG file.');
     }
   }
 
   Future<void> save() async {
-    if (image == null || prog == null) return toast('Open a photo and wait for the editor to finish loading');
-    final im = image!;
-    toast('Saving…');
-    final m = math.max(im.width, im.height);
-    final sc = (size > 0 && size < m) ? size / m : 1.0;
-    final w = (im.width * sc).round(), h = (im.height * sc).round();
-    final rec = ui.PictureRecorder();
-    drawShader(Canvas(rec), Size(w.toDouble(), h.toDouble()), im, prog!, p);
-    final out = await rec.endRecording().toImage(w, h);
-    final bd = await out.toByteData(format: ui.ImageByteFormat.rawRgba);
-    final bytes = await compute(_encode, {
-      'w': w, 'h': h, 'b': bd!.buffer.asUint8List(), 'png': fmt == 'png', 'q': q.round()});
-    final path = await FilePicker.platform.saveFile(
-        dialogTitle: 'Save photo', fileName: 'edit.$fmt', bytes: bytes);
-    toast(path == null ? 'Cancelled' : 'Saved · ${(bytes.length / 1048576).toStringAsFixed(1)} MB');
+    if (image == null || prog == null) {
+      return toast('Open a photo and wait for the editor to finish loading');
+    }
+
+    ui.Picture? picture;
+    ui.Image? rendered;
+    try {
+      final im = image!;
+      final m = math.max(im.width, im.height);
+      final sc = (size > 0 && size < m) ? size / m : 1.0;
+      final w = math.max(1, (im.width * sc).round());
+      final h = math.max(1, (im.height * sc).round());
+      final pixelCount = w * h;
+      // Raw RGBA output alone needs 4 bytes per pixel; allow large files but
+      // stop obviously unsafe allocations before the renderer crashes.
+      const maxExportPixels = 60000000;
+      if (pixelCount > maxExportPixels) {
+        return toast('This export is too large for safe memory use. Choose a smaller long-edge size.');
+      }
+
+      toast('Rendering photo…');
+      final recorder = ui.PictureRecorder();
+      drawShader(Canvas(recorder), Size(w.toDouble(), h.toDouble()), im, prog!, p);
+      picture = recorder.endRecording();
+      rendered = await picture.toImage(w, h);
+
+      final bd = await rendered.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (bd == null) throw StateError('Could not read rendered image pixels');
+      final pixelBytes = bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
+      final expectedBytes = pixelCount * 4;
+      if (pixelBytes.lengthInBytes != expectedBytes) {
+        throw StateError('Rendered pixel buffer size did not match the image dimensions');
+      }
+      toast('Encoding photo…');
+      final bytes = await compute(_encode, {
+        'w': w,
+        'h': h,
+        'b': pixelBytes,
+        'png': fmt == 'png',
+        'q': q.round(),
+      });
+
+      final path = await FilePicker.platform.saveFile(
+          dialogTitle: 'Save photo',
+          fileName: 'edit.$fmt',
+          bytes: bytes);
+      if (!mounted) return;
+      toast(path == null
+          ? 'Export cancelled'
+          : 'Saved · ${(bytes.length / 1048576).toStringAsFixed(1)} MB');
+    } catch (e, st) {
+      debugPrint('Lumière export error: $e\n$st');
+      toast('Export failed. Try a smaller output size or JPG format.');
+    } finally {
+      rendered?.dispose();
+      picture?.dispose();
+    }
   }
 
   void exportSheet() {
@@ -312,9 +422,18 @@ class _EditorState extends State<Editor> {
                       : Column(mainAxisSize: MainAxisSize.min, children: [
                           const Text('◐', style: TextStyle(fontSize: 44, color: Colors.white54)),
                           const SizedBox(height: 8),
-                          const Text('Edit photos with pro tools.\nFree, private, on your phone.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54)),
+                          Text(
+                            shaderLoading
+                                ? 'Preparing photo engine…'
+                                : (shaderError ?? 'Edit photos with pro tools.\nFree, private, on your phone.'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.white54),
+                          ),
                           const SizedBox(height: 14),
-                          FilledButton(onPressed: open, child: const Text('Open a photo')),
+                          if (!shaderLoading && shaderError == null)
+                            FilledButton(onPressed: open, child: const Text('Open a photo')),
+                          if (shaderError != null)
+                            OutlinedButton(onPressed: _loadShader, child: const Text('Retry photo engine')),
                         ]))),
           Container(
               color: const Color(0xFF17171A),
