@@ -104,8 +104,24 @@ Uint8List _encode(Map<String, dynamic> m) {
   if (rgba.length != expectedLength) {
     throw ArgumentError('Unexpected RGBA buffer length');
   }
-  final im = img.Image.fromBytes(
+  var im = img.Image.fromBytes(
       width: m['w'], height: m['h'], bytes: rgba.buffer, numChannels: 4);
+  final ratio = m['cropRatio'] as double?;
+  if (ratio != null && ratio > 0) {
+    final current = im.width / im.height;
+    if (current > ratio) {
+      final cropW = math.max(1, (im.height * ratio).round());
+      im = img.copyCrop(im, x: (im.width - cropW) ~/ 2, y: 0, width: cropW, height: im.height);
+    } else if (current < ratio) {
+      final cropH = math.max(1, (im.width / ratio).round());
+      im = img.copyCrop(im, x: 0, y: (im.height - cropH) ~/ 2, width: im.width, height: cropH);
+    }
+  }
+  final outW = m['outW'] as int? ?? 0;
+  final outH = m['outH'] as int? ?? 0;
+  if (outW > 0 && outH > 0) {
+    im = img.copyResize(im, width: outW, height: outH, interpolation: img.Interpolation.average);
+  }
   return m['png'] == true
       ? img.encodePng(im)
       : img.encodeJpg(im, quality: (m['q'] as int).clamp(1, 100).toInt());
@@ -120,6 +136,61 @@ class _P extends CustomPainter {
   // Avoid rerunning the fragment shader when the preview inputs have not changed.
   @override
   bool shouldRepaint(_P oldDelegate) => repaintKey != oldDelegate.repaintKey;
+}
+
+
+class _CurveGraphPainter extends CustomPainter {
+  final List<double> values;
+  final int selected;
+  final Color lineColor;
+  _CurveGraphPainter({required this.values, required this.selected, required this.lineColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const pad = 14.0;
+    final rect = Rect.fromLTWH(pad, pad, size.width - pad * 2, size.height - pad * 2);
+    final grid = Paint()..color = const Color(0xFF3A3D44)..strokeWidth = 0.8;
+    for (var i = 0; i <= 4; i++) {
+      final x = rect.left + rect.width * i / 4;
+      final y = rect.top + rect.height * i / 4;
+      canvas.drawLine(Offset(x, rect.top), Offset(x, rect.bottom), grid);
+      canvas.drawLine(Offset(rect.left, y), Offset(rect.right, y), grid);
+    }
+    final diagonal = Paint()..color = Colors.white24..strokeWidth = 1.2;
+    canvas.drawLine(Offset(rect.left, rect.bottom), Offset(rect.right, rect.top), diagonal);
+
+    final pts = List<Offset>.generate(5, (i) => Offset(
+      rect.left + rect.width * i / 4,
+      rect.bottom - values[i].clamp(0.0, 1.0) * rect.height,
+    ));
+    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+    // Smooth Catmull-Rom style interpolation for a polished curve display.
+    for (var i = 0; i < 4; i++) {
+      final p0 = pts[i == 0 ? 0 : i - 1];
+      final p1 = pts[i];
+      final p2 = pts[i + 1];
+      final p3 = pts[i + 2 < pts.length ? i + 2 : pts.length - 1];
+      final c1 = Offset(p1.dx + (p2.dx - p0.dx) / 6, p1.dy + (p2.dy - p0.dy) / 6);
+      final c2 = Offset(p2.dx - (p3.dx - p1.dx) / 6, p2.dy - (p3.dy - p1.dy) / 6);
+      path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p2.dx, p2.dy);
+    }
+    canvas.drawPath(path, Paint()..color = lineColor..strokeWidth = 2.8..style = PaintingStyle.stroke..strokeCap = StrokeCap.round);
+    for (var i = 0; i < pts.length; i++) {
+      canvas.drawCircle(pts[i], i == selected ? 8 : 6, Paint()..color = i == selected ? lineColor : const Color(0xFF17191E));
+      canvas.drawCircle(pts[i], i == selected ? 8 : 6, Paint()..color = lineColor..style = PaintingStyle.stroke..strokeWidth = 1.8);
+    }
+    final labels = ['0', '25', '50', '75', '100'];
+    final tp = TextPainter(textDirection: TextDirection.ltr);
+    for (var i = 0; i < 5; i++) {
+      tp.text = TextSpan(text: labels[i], style: const TextStyle(color: Colors.white38, fontSize: 9));
+      tp.layout();
+      tp.paint(canvas, Offset(pts[i].dx - tp.width / 2, rect.bottom + 3));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CurveGraphPainter old) =>
+      old.values != values || old.selected != selected || old.lineColor != lineColor;
 }
 
 class Editor extends StatefulWidget {
@@ -141,6 +212,9 @@ class _EditorState extends State<Editor> {
   int size = 0;
   int hslIndex = 0, curveChannel = 0, curvePoint = 2;
   int rotationTurns = 0;
+  String cropPreset = 'Free';
+  int socialW = 0, socialH = 0;
+  String socialName = '';
   final TransformationController _viewTransform = TransformationController();
 
   @override
@@ -230,6 +304,9 @@ class _EditorState extends State<Editor> {
         before = false;
         mode = 'edit';
         rotationTurns = 0;
+        cropPreset = 'Free';
+        socialW = 0; socialH = 0;
+        socialName = '';
         _viewTransform.value = Matrix4.identity();
       });
       previous?.dispose();
@@ -289,6 +366,9 @@ class _EditorState extends State<Editor> {
         'b': pixelBytes,
         'png': fmt == 'png',
         'q': q.round(),
+        'cropRatio': _selectedCropRatio(),
+        'outW': socialW,
+        'outH': socialH,
       });
 
       final path = await FilePicker.platform.saveFile(
@@ -307,6 +387,61 @@ class _EditorState extends State<Editor> {
       picture?.dispose();
     }
   }
+
+  double? _selectedCropRatio() {
+    if (socialW > 0 && socialH > 0) return socialW / socialH;
+    const ratios = <String, double>{'1:1': 1, '4:5': .8, '5:4': 1.25, '3:2': 1.5, '2:3': 2 / 3, '16:9': 16 / 9, '9:16': 9 / 16, '4:3': 4 / 3};
+    return ratios[cropPreset];
+  }
+
+  void cropSheet() {
+    if (image == null) return toast('Open a photo first');
+    const options = ['Free', '1:1', '4:5', '5:4', '3:2', '2:3', '16:9', '9:16', '4:3'];
+    showModalBottomSheet<void>(context: context, showDragHandle: true, builder: (ctx) => StatefulBuilder(builder: (ctx, localSet) => Padding(
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Crop & Aspect Ratio', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        const Text('Applies a centered crop on export. Original photo remains unchanged.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+        const SizedBox(height: 14),
+        Wrap(spacing: 8, runSpacing: 8, children: [for (final v in options) ChoiceChip(label: Text(v), selected: cropPreset == v, onSelected: (_) => localSet(() { cropPreset = v; socialW = 0; socialH = 0; socialName = '';  }))]),
+        const SizedBox(height: 14),
+        SizedBox(width: double.infinity, child: FilledButton(onPressed: () { Navigator.pop(ctx); setState(() {}); toast('Crop ratio set to $cropPreset'); }, child: const Text('Apply crop ratio'))),
+      ]),
+    )));
+  }
+
+  int _recommendedSocialQuality(int w, int h) {
+    // High-quality web delivery without unnecessarily large JPEG files.
+    if (w >= 1200 || h >= 1500) return 92;
+    return 90;
+  }
+
+  void selectSocialSize(String name, int w, int h, StateSetter localSet) {
+    localSet(() {
+      socialName = name;
+      socialW = w;
+      socialH = h;
+      cropPreset = _ratioLabel(w, h);
+      size = 0;
+      if (fmt == 'jpg') q = _recommendedSocialQuality(w, h).toDouble();
+    });
+  }
+
+  String _ratioLabel(int w, int h) {
+    final g = _gcd(w, h);
+    final a = w ~/ g, b = h ~/ g;
+    final ratio = a / b;
+    if ((ratio - 1).abs() < .001) return '1:1';
+    if ((ratio - .8).abs() < .01) return '4:5';
+    if ((ratio - (9 / 16)).abs() < .01) return '9:16';
+    if ((ratio - (16 / 9)).abs() < .01) return '16:9';
+    if ((ratio - (3 / 2)).abs() < .01) return '3:2';
+    if ((ratio - (2 / 3)).abs() < .01) return '2:3';
+    return 'Free';
+  }
+
+  int _gcd(int a, int b) => b == 0 ? a : _gcd(b, a % b);
 
   void rotateLeft() => setState(() => rotationTurns = (rotationTurns + 3) % 4);
   void rotateRight() => setState(() => rotationTurns = (rotationTurns + 1) % 4);
@@ -337,9 +472,50 @@ class _EditorState extends State<Editor> {
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                     const Text('Export', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 10),
+                    const Text('Social media size', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      for (final item in [
+                        ('Instagram square', 1080, 1080), ('Instagram portrait', 1080, 1350),
+                        ('Story / Reel', 1080, 1920), ('Facebook landscape', 1200, 630),
+                        ('YouTube thumbnail', 1280, 720), ('Pinterest pin', 1000, 1500),
+                      ])
+                        ChoiceChip(label: Text(item.$1, style: const TextStyle(fontSize: 11)), selected: socialW == item.$2 && socialH == item.$3, onSelected: (_) => selectSocialSize(item.$1, item.$2, item.$3, set)),
+                    ]),
+                    if (socialW > 0) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: accent.withOpacity(.10),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: accent.withOpacity(.35)),
+                        ),
+                        child: Row(children: [
+                          const Icon(Icons.auto_awesome, color: accent, size: 17),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(
+                            'Recommended for $socialName\n$socialW × $socialH px · JPG quality ${_recommendedSocialQuality(socialW, socialH)}%',
+                            style: const TextStyle(fontSize: 12, height: 1.4),
+                          )),
+                          TextButton(onPressed: () => set(() {
+                            fmt = 'jpg';
+                            q = _recommendedSocialQuality(socialW, socialH).toDouble();
+                          }), child: const Text('Apply'))
+                        ]),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
                     const Text('Format', style: TextStyle(color: Colors.white54, fontSize: 12)),
                     Row(children: [seg('JPG', fmt == 'jpg', () => fmt = 'jpg'), seg('PNG (lossless)', fmt == 'png', () => fmt = 'png')]),
                     if (fmt == 'jpg') ...[
+                      Row(children: [
+                        const Expanded(child: Text('JPEG quality', style: TextStyle(color: Colors.white54, fontSize: 12))),
+                        TextButton(onPressed: () => set(() {
+                          q = socialW > 0 ? _recommendedSocialQuality(socialW, socialH).toDouble() : 92;
+                        }), child: const Text('Recommended')) ,
+                        Text('${q.round()}%', style: const TextStyle(fontSize: 12, color: accent)),
+                      ]),
                       Text('Quality  ${q.round()}%', style: const TextStyle(color: Colors.white54, fontSize: 12)),
                       Slider(min: 60, max: 100, value: q, onChanged: (v) => set(() => q = v)),
                     ],
@@ -348,7 +524,7 @@ class _EditorState extends State<Editor> {
                       for (final s in [0, 4000, 2000, 1080]) seg(s == 0 ? 'Original' : '$s', size == s, () => size = s)
                     ]),
                     Center(child: Padding(padding: const EdgeInsets.all(8), child: Text(
-                        '${(image!.width * sc).round()} × ${(image!.height * sc).round()} px',
+                        socialW > 0 ? '$socialW × $socialH px · $socialName · JPG ${q.round()}%' : '${(image!.width * sc).round()} × ${(image!.height * sc).round()} px',
                         style: const TextStyle(color: Colors.white54, fontSize: 12)))),
                     SizedBox(width: double.infinity, child: FilledButton(
                         onPressed: () { Navigator.pop(ctx); save(); }, child: const Text('Save'))),
@@ -357,21 +533,38 @@ class _EditorState extends State<Editor> {
   }
 
   Widget chip(String k, String n) {
-    final sel = k == cur, ch = p[k] != 0;
-    return GestureDetector(
+    final selected = k == cur;
+    final changed = p[k] != 0;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$n adjustment, value ${p[k]!.round()}',
+      child: GestureDetector(
         onTap: () => setState(() => cur = k),
-        child: Container(
-            width: 78,
-            margin: const EdgeInsets.only(right: 8),
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            decoration: BoxDecoration(
-                color: const Color(0xFF24272E),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: sel ? accent : const Color(0xFF353941))),
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Text(n, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: sel ? accent : null)),
-              Text('${p[k]!.round()}', style: TextStyle(fontSize: 11, color: ch ? accent : Colors.white54)),
-            ])));
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          width: 88,
+          margin: const EdgeInsets.only(right: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+          decoration: BoxDecoration(
+            color: selected ? accent.withOpacity(.13) : const Color(0xFF22252B),
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: selected ? accent.withOpacity(.85) : const Color(0xFF363A43),
+              width: selected ? 1.3 : 1,
+            ),
+            boxShadow: selected ? [BoxShadow(color: accent.withOpacity(.07), blurRadius: 12)] : null,
+          ),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Text(n, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, letterSpacing: .1, fontWeight: FontWeight.w600, color: selected ? accent : Colors.white70)),
+            const SizedBox(height: 4),
+            Text('${p[k]!.round()}', style: TextStyle(fontSize: 11, fontFeatures: const [], fontWeight: FontWeight.w700, color: changed ? accent : Colors.white38)),
+          ]),
+        ),
+      ),
+    );
   }
 
   Widget thumb(String n) {
@@ -396,13 +589,20 @@ class _EditorState extends State<Editor> {
   }
 
   Widget valueSlider(String label, String key, {double min = -100, double max = 100}) {
-    final v = p[key] ?? 0;
+    final value = p[key] ?? 0;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
       child: Row(children: [
-        SizedBox(width: 76, child: Text(label, style: const TextStyle(color: Colors.white60, fontSize: 12))),
-        Expanded(child: Slider(min: min, max: max, value: v.clamp(min, max).toDouble(), onChanged: (x) => setState(() { p[key] = x; preset = ''; }))),
-        SizedBox(width: 38, child: GestureDetector(onTap: () => setState(() => p[key] = 0), child: Text(v.round().toString(), textAlign: TextAlign.right, style: const TextStyle(fontSize: 12)))),
+        SizedBox(width: 82, child: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w500))),
+        Expanded(child: Slider(
+          min: min, max: max, value: value.clamp(min, max).toDouble(),
+          onChanged: (next) => setState(() { p[key] = next; preset = ''; }),
+        )),
+        SizedBox(width: 44, child: TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(40, 34), padding: EdgeInsets.zero, foregroundColor: value == 0 ? Colors.white54 : accent),
+          onPressed: () => setState(() { p[key] = 0; preset = ''; }),
+          child: Text(value.round().toString(), textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontFeatures: [])),
+        )),
       ]),
     );
   }
@@ -416,18 +616,87 @@ class _EditorState extends State<Editor> {
 
   Widget _modeButton(String value, String label, IconData icon) {
     final selected = mode == value;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: () => setState(() => mode = value),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
-        decoration: BoxDecoration(color: selected ? accent.withOpacity(.13) : Colors.transparent, borderRadius: BorderRadius.circular(12), border: Border.all(color: selected ? accent.withOpacity(.45) : Colors.transparent)),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 18, color: selected ? accent : Colors.white54), const SizedBox(height: 3), Text(label, style: TextStyle(fontSize: 10, fontWeight: selected ? FontWeight.w700 : FontWeight.w500, color: selected ? accent : Colors.white54))]),
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(13),
+        onTap: () => setState(() => mode = value),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 3),
+          decoration: BoxDecoration(
+            color: selected ? accent.withOpacity(.13) : Colors.transparent,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: selected ? accent.withOpacity(.48) : Colors.transparent),
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 19, color: selected ? accent : Colors.white54),
+            const SizedBox(height: 4),
+            Text(label, style: TextStyle(fontSize: 10, letterSpacing: .15, fontWeight: selected ? FontWeight.w700 : FontWeight.w500, color: selected ? accent : Colors.white54)),
+          ]),
+        ),
       ),
     );
   }
 
   String curveKey(int channel, int point) => channel == 0 ? 'm$point' : 'c${['r','g','b'][channel - 1]}$point';
+
+  List<double> _curveValues() => List<double>.generate(5, (i) {
+    final anchor = i / 4.0;
+    return (anchor + (p[curveKey(curveChannel, i)] ?? 0) / 400.0).clamp(0.0, 1.0);
+  });
+
+  void _moveCurvePoint(Offset local, Size size) {
+    const pad = 14.0;
+    final w = size.width - pad * 2;
+    final h = size.height - pad * 2;
+    if (w <= 0 || h <= 0) return;
+    final x = ((local.dx - pad) / w).clamp(0.0, 1.0);
+    final index = (x * 4).round().clamp(0, 4);
+    final y = (1.0 - ((local.dy - pad) / h).clamp(0.0, 1.0));
+    final anchor = index / 4.0;
+    setState(() {
+      curvePoint = index;
+      p[curveKey(curveChannel, index)] = ((y - anchor) * 400).clamp(-100.0, 100.0);
+      preset = '';
+    });
+  }
+
+  Widget _curveEditor() {
+    final values = _curveValues();
+    final colors = [accent, const Color(0xFFFF6B68), const Color(0xFF65D58A), const Color(0xFF68A9FF)];
+    final color = colors[curveChannel];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Expanded(child: Text('TONE CURVE', style: TextStyle(fontSize: 10, letterSpacing: 1.5, color: Colors.white54, fontWeight: FontWeight.w700))),
+          Text('Point ${curvePoint + 1} · ${[0,25,50,75,100][curvePoint]}%', style: const TextStyle(fontSize: 10, color: Colors.white54)),
+          IconButton(tooltip: 'Reset selected curve', visualDensity: VisualDensity.compact, iconSize: 18, onPressed: () => setState(() { for (var i=0;i<5;i++) { p[curveKey(curveChannel,i)] = 0; } curvePoint=2; }), icon: const Icon(Icons.restart_alt_rounded, color: Colors.white70)),
+        ]),
+        SizedBox(height: 174, child: LayoutBuilder(builder: (context, constraints) {
+          final graphSize = Size(constraints.maxWidth, 174);
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanDown: (d) => _moveCurvePoint(d.localPosition, graphSize),
+            onPanUpdate: (d) => _moveCurvePoint(d.localPosition, graphSize),
+            child: DecoratedBox(
+              decoration: BoxDecoration(color: const Color(0xFF101216), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFF343841))),
+              child: CustomPaint(size: graphSize, painter: _CurveGraphPainter(values: values, selected: curvePoint, lineColor: color)),
+            ),
+          );
+        })),
+        const SizedBox(height: 7),
+        Row(children: [
+          const Icon(Icons.touch_app_outlined, size: 14, color: Colors.white38),
+          const SizedBox(width: 6),
+          const Expanded(child: Text('Drag a control point vertically to reshape the curve.', style: TextStyle(fontSize: 10, color: Colors.white45))),
+          Text('${(p[curveKey(curveChannel,curvePoint)] ?? 0).round()}', style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w700)),
+        ]),
+      ]),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -437,15 +706,15 @@ class _EditorState extends State<Editor> {
       body: SafeArea(
         child: Column(children: [
           Container(
-            height: 62,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            height: 66,
+            padding: const EdgeInsets.symmetric(horizontal: 17),
             decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF292C33)))),
             child: Row(children: [
               Container(width: 34, height: 34, decoration: BoxDecoration(color: accent.withOpacity(.14), borderRadius: BorderRadius.circular(11)), child: const Icon(Icons.camera_alt_rounded, color: accent, size: 19)),
               const SizedBox(width: 11),
               const Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('LUMIÈRE', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, letterSpacing: 2.0)),
-                Text('PHOTO STUDIO', style: TextStyle(fontSize: 9, color: Colors.white38, letterSpacing: 1.7)),
+                Text('LUMIÈRE', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, letterSpacing: 2.1)),
+                Text('PRO PHOTO WORKSPACE', style: TextStyle(fontSize: 8, color: Colors.white38, letterSpacing: 1.45)),
               ])),
               IconButton(tooltip: 'Open photo', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add_photo_alternate_outlined), onPressed: open),
               const SizedBox(width: 4),
@@ -510,6 +779,7 @@ class _EditorState extends State<Editor> {
                                   child: DecoratedBox(
                                     decoration: BoxDecoration(color: const Color(0xCC191B20), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white12)),
                                     child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                      IconButton(tooltip: 'Crop & aspect ratio', onPressed: cropSheet, icon: const Icon(Icons.crop_rounded, color: accent)),
                                       IconButton(tooltip: 'Rotate left', onPressed: rotateLeft, icon: const Icon(Icons.rotate_left_rounded, color: accent)),
                                       IconButton(tooltip: 'Rotate right', onPressed: rotateRight, icon: const Icon(Icons.rotate_right_rounded, color: accent)),
                                       IconButton(tooltip: 'Reset view and rotation', onPressed: resetView, icon: const Icon(Icons.fit_screen_rounded, color: Colors.white70)),
@@ -551,9 +821,25 @@ class _EditorState extends State<Editor> {
                             OutlinedButton(onPressed: _loadShader, child: const Text('Retry photo engine')),
                         ]))),
           Container(
-              decoration: const BoxDecoration(color: panel, border: Border(top: BorderSide(color: Color(0xFF30333A))), borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-              padding: const EdgeInsets.only(top: 12, bottom: 8),
+              decoration: const BoxDecoration(color: Color(0xFF181A1F), border: Border(top: BorderSide(color: Color(0xFF343840))), borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+              padding: const EdgeInsets.only(top: 13, bottom: 9),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (mode == 'crop')
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8), child: Row(children: [
+                    Expanded(child: Text('Crop ratio: $cropPreset', style: const TextStyle(color: Colors.white70, fontSize: 12))),
+                    OutlinedButton.icon(onPressed: cropSheet, icon: const Icon(Icons.crop, size: 16), label: const Text('Choose ratio')),
+                  ])),
+                if (ready && mode != 'presets')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 7),
+                    child: Row(children: [
+                      Expanded(child: Text(
+                        {'edit': 'LIGHT & DETAIL', 'hsl': 'COLOR MIXER', 'curves': 'TONE CURVES', 'crop': 'COMPOSITION'}[mode] ?? 'EDITING',
+                        style: const TextStyle(fontSize: 10, letterSpacing: 1.35, color: Colors.white54, fontWeight: FontWeight.w700),
+                      )),
+                      if (mode == 'edit') Text('ADJUSTMENTS', style: TextStyle(fontSize: 9, letterSpacing: 1.1, color: accent.withOpacity(.75), fontWeight: FontWeight.w700)),
+                    ]),
+                  ),
                 if (mode == 'edit')
                   Padding(padding: const EdgeInsets.symmetric(horizontal: 18), child: Row(children: [
                     SizedBox(width: 86, child: Text(tool.$2, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600))),
@@ -572,20 +858,16 @@ class _EditorState extends State<Editor> {
                   SizedBox(height: 42, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
                     for (var i = 0; i < curveChannels.length; i++) selectorChip(curveChannels[i], curveChannel == i, () => setState(() { curveChannel = i; curvePoint = 2; })),
                   ])),
-                  SizedBox(height: 38, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
-                    for (var i = 0; i < 5; i++) selectorChip(['0%','25%','50%','75%','100%'][i], curvePoint == i, () => setState(() => curvePoint = i)),
-                  ])),
-                  valueSlider('Curve point', curveKey(curveChannel, curvePoint), min: -100, max: 100),
-                  Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2), child: Text('Adjust the selected point vertically. The five points are anchored at 0%, 25%, 50%, 75% and 100% input.', style: TextStyle(color: Colors.white38, fontSize: 10))),
+                  _curveEditor(),
                 ],
-                SizedBox(height: mode == 'edit' ? 54 : 96, child: ListView(
+                SizedBox(height: mode == 'edit' ? 54 : (mode == 'crop' ? 44 : 96), child: ListView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     children: mode == 'edit'
                         ? [for (final t in tools) chip(t.$1, t.$2)]
                         : (mode == 'presets' && ready ? [for (final n in presets.keys) thumb(n)] : []))),
                 Padding(padding: const EdgeInsets.fromLTRB(10, 4, 10, 2), child: Row(children: [
-                  for (final entry in [('edit', 'Tune', Icons.tune_rounded), ('hsl', 'Color', Icons.palette_outlined), ('curves', 'Curves', Icons.show_chart_rounded), ('presets', 'Looks', Icons.auto_awesome_outlined)])
+                  for (final entry in [('edit', 'Tune', Icons.tune_rounded), ('hsl', 'Color', Icons.palette_outlined), ('curves', 'Curves', Icons.show_chart_rounded), ('presets', 'Looks', Icons.auto_awesome_outlined), ('crop', 'Crop', Icons.crop_rounded)])
                     Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: _modeButton(entry.$1, entry.$2, entry.$3))),
                   IconButton(tooltip: 'Reset all adjustments', onPressed: () => setState(() { p = full({}); preset = 'Original'; }), icon: const Icon(Icons.restart_alt_rounded, color: Colors.white54)),
                 ])),
