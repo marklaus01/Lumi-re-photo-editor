@@ -18,9 +18,9 @@ void main() => runApp(MaterialApp(
 
 // Order must match the uniforms in shaders/adjust.frag
 const _baseKeys = ['exp', 'con', 'hi', 'sh', 'tmp', 'tint', 'vib', 'sat', 'fade', 'bw', 'vig', 'wh', 'bl', 'cla', 'sha', 'dh'];
-const _hslKeys = [for (var i = 0; i < 6; i++) ...['h$i', 's$i', 'l$i']];
-const _curveKeys = [for (var i = 0; i < 5; i++) 'm$i', for (final ch in ['r', 'g', 'b']) for (var i = 0; i < 5; i++) 'c${ch}$i'];
-const keys = [..._baseKeys, ..._hslKeys, ..._curveKeys];
+final _hslKeys = [for (var i = 0; i < 6; i++) ...['h$i', 's$i', 'l$i']];
+final _curveKeys = [for (var i = 0; i < 5; i++) 'm$i', for (final ch in ['r', 'g', 'b']) for (var i = 0; i < 5; i++) 'c${ch}$i'];
+final keys = [..._baseKeys, ..._hslKeys, ..._curveKeys];
 const hslColors = ['Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue'];
 const curveChannels = ['RGB', 'Red', 'Green', 'Blue'];
 // key, label, min
