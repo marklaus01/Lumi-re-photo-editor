@@ -45,3 +45,10 @@ Validation: ZIP integrity and source-level checks only; Flutter/GLSL compilation
 
 ### Build fix
 - Replaced invalid Flutter color constant `Colors.white45` with `Colors.white54` in the curve editor helper text.
+
+## Professional workspace update — 2026-12-16
+- Reorganized supported adjustments into dedicated Light, Color, Detail, and Effects workspaces.
+- Added horizontally scrollable navigation for Light, Color, Detail, Effects, HSL, Curves, Looks, and Crop to fit narrow mobile screens.
+- Automatically selects the first relevant adjustment when switching tool groups, preventing stale selection labels and mismatched controls.
+- Preserved existing shader uniforms, image preview, zoom/pan, rotation, crop-ratio export, social-media sizing, and quality recommendations.
+- This update reorganizes existing functional controls; it does not add unimplemented RAW development, AI masking, lens profiles, perspective correction, or color-grading engines.
