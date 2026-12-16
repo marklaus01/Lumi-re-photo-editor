@@ -125,10 +125,11 @@ class _EditorState extends State<Editor> {
   }
 
   Future<void> open() async {
-    final r = await FilePicker.platform.pickFiles(
-        type: FileType.custom, allowedExtensions: allExt, withData: true);
+    final r = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
     final f = r?.files.single;
     if (f == null || f.bytes == null) return;
+    final ext = (f.extension ?? '').toLowerCase();
+    if (!allExt.contains(ext)) return toast('Unsupported file type: .$ext');
     var bytes = f.bytes!;
     var note = '';
     if (rawExt.contains((f.extension ?? '').toLowerCase())) {
