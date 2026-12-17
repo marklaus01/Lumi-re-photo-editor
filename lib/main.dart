@@ -40,11 +40,61 @@ const tools = [
   ('wh', 'Whites', -100.0), ('bl', 'Blacks', -100.0),
   ('cla', 'Clarity', -100.0), ('sha', 'Sharpness', 0.0), ('dh', 'Dehaze', 0.0),
 ];
+// Lumière original preset recipes. These are parameter recipes, not copied third-party presets.
+const presetGroups = <String, List<String>>{
+  'All': ['Natural Clean','Portrait Soft','Portrait Warm','Skin Neutral','Editorial Cream','Wedding Airy','Wedding Film','Golden Hour','Cinematic Teal','Cinematic Warm','Neo Noir','Moody Forest','Urban Street','Street Bleach','Travel Vivid','Landscape Natural','Landscape Drama','Ocean Cool','Desert Warm','Food Fresh','Food Warm','Product Clean','Studio Neutral','Fashion Editorial','Pastel Dream','Soft Matte','Vintage Fade','Analog Warm','Analog Cool','Instant Film','B&W Classic','B&W Matte','B&W High Contrast','B&W Fine Art','Night Neon','Blue Hour','Autumn Glow','Winter Clean','Tropical Pop','Minimal Neutral'],
+  'Portrait': ['Portrait Soft','Portrait Warm','Skin Neutral','Editorial Cream','Fashion Editorial'],
+  'Wedding': ['Wedding Airy','Wedding Film','Golden Hour','Editorial Cream'],
+  'Cinematic': ['Cinematic Teal','Cinematic Warm','Neo Noir','Night Neon','Blue Hour'],
+  'Film': ['Soft Matte','Vintage Fade','Analog Warm','Analog Cool','Instant Film'],
+  'Landscape': ['Landscape Natural','Landscape Drama','Ocean Cool','Desert Warm','Autumn Glow','Winter Clean'],
+  'Street': ['Urban Street','Street Bleach','Night Neon','Blue Hour'],
+  'Food & Product': ['Food Fresh','Food Warm','Product Clean','Studio Neutral'],
+  'Creative': ['Pastel Dream','Tropical Pop','Moody Forest','Travel Vivid'],
+  'B&W': ['B&W Classic','B&W Matte','B&W High Contrast','B&W Fine Art'],
+};
 const presets = <String, Map<String, double>>{
-  'Original': {}, 'Warm': {'tmp': 30, 'sat': 10, 'con': 8}, 'Cool': {'tmp': -30, 'tint': 5, 'con': 6},
-  'Vivid': {'vib': 50, 'sat': 20, 'con': 20}, 'Matte': {'fade': 50, 'con': -10, 'sat': -10},
-  'B&W': {'bw': 100, 'con': 25}, 'Moody': {'exp': -15, 'con': 25, 'sat': -15, 'vig': 40, 'sh': 20},
-  'Bright': {'exp': 25, 'sh': 30, 'vib': 20},
+  'Original': {},
+  'Natural Clean': {'con': 5, 'vib': 8, 'sat': -3, 'sha': 8},
+  'Portrait Soft': {'con': -12, 'hi': -18, 'sh': 18, 'sat': -5, 'cla': -12, 'vig': 8},
+  'Portrait Warm': {'tmp': 18, 'tint': 4, 'con': -5, 'hi': -12, 'sh': 12, 'vib': 12},
+  'Skin Neutral': {'tmp': 4, 'tint': -2, 'sat': -5, 'vib': 10, 'con': 3},
+  'Editorial Cream': {'tmp': 12, 'fade': 12, 'con': -8, 'sat': -12, 'hi': -18},
+  'Wedding Airy': {'exp': 18, 'hi': -20, 'sh': 22, 'wh': 12, 'sat': -8, 'vib': 12},
+  'Wedding Film': {'tmp': 10, 'fade': 20, 'con': -12, 'sh': 18, 'sat': -12, 'vig': 8},
+  'Golden Hour': {'tmp': 32, 'tint': 5, 'vib': 18, 'sat': 5, 'hi': -18, 'con': 8},
+  'Cinematic Teal': {'tmp': -12, 'tint': 8, 'con': 24, 'sat': -12, 'vig': 22, 'dh': 8},
+  'Cinematic Warm': {'tmp': 22, 'con': 22, 'hi': -22, 'sh': -8, 'sat': -8, 'vig': 18},
+  'Neo Noir': {'exp': -18, 'con': 38, 'bl': -22, 'sat': -28, 'vig': 32, 'dh': 12},
+  'Moody Forest': {'exp': -12, 'con': 22, 'sh': 12, 'vib': -8, 'vig': 28, 'tmp': -8},
+  'Urban Street': {'con': 28, 'cla': 22, 'dh': 12, 'sat': -8, 'vig': 12},
+  'Street Bleach': {'con': 32, 'sat': -38, 'fade': 8, 'cla': 18},
+  'Travel Vivid': {'vib': 32, 'sat': 10, 'con': 12, 'cla': 8, 'dh': 8},
+  'Landscape Natural': {'hi': -28, 'sh': 22, 'wh': 8, 'bl': -8, 'vib': 18, 'dh': 5},
+  'Landscape Drama': {'con': 25, 'hi': -35, 'sh': 12, 'dh': 22, 'vib': 16, 'vig': 12},
+  'Ocean Cool': {'tmp': -28, 'tint': -5, 'vib': 22, 'con': 10, 'dh': 8},
+  'Desert Warm': {'tmp': 30, 'tint': 8, 'con': 12, 'sat': 8, 'hi': -18},
+  'Food Fresh': {'tmp': 8, 'vib': 24, 'sat': 8, 'exp': 8, 'con': 8},
+  'Food Warm': {'tmp': 22, 'tint': 3, 'sat': 12, 'con': 8, 'sh': 8},
+  'Product Clean': {'exp': 12, 'con': 8, 'wh': 18, 'bl': -5, 'sat': -5, 'sha': 15},
+  'Studio Neutral': {'exp': 8, 'con': 5, 'sat': -8, 'vib': 5, 'sha': 12},
+  'Fashion Editorial': {'con': 18, 'fade': 8, 'sat': -16, 'cla': 12, 'vig': 12},
+  'Pastel Dream': {'exp': 15, 'con': -22, 'fade': 18, 'sat': -18, 'vib': 8},
+  'Soft Matte': {'fade': 28, 'con': -18, 'sh': 18, 'sat': -12},
+  'Vintage Fade': {'tmp': 15, 'fade': 35, 'con': -18, 'sat': -22, 'vig': 12},
+  'Analog Warm': {'tmp': 24, 'fade': 16, 'con': 8, 'sat': -8, 'vig': 14, 'cla': -5},
+  'Analog Cool': {'tmp': -22, 'tint': 4, 'fade': 18, 'con': 8, 'sat': -12, 'vig': 12},
+  'Instant Film': {'tmp': 12, 'fade': 24, 'con': -12, 'sat': 8, 'vig': 18},
+  'B&W Classic': {'bw': 100, 'con': 18, 'cla': 8},
+  'B&W Matte': {'bw': 100, 'fade': 28, 'con': -12, 'sh': 18},
+  'B&W High Contrast': {'bw': 100, 'con': 42, 'bl': -18, 'wh': 12},
+  'B&W Fine Art': {'bw': 100, 'con': 12, 'hi': -20, 'sh': 20, 'cla': 10},
+  'Night Neon': {'con': 28, 'sat': 18, 'vib': 24, 'dh': 12, 'vig': 22, 'tmp': -12},
+  'Blue Hour': {'tmp': -24, 'con': 12, 'sh': 18, 'vib': 16, 'sat': -5},
+  'Autumn Glow': {'tmp': 26, 'vib': 18, 'sat': 8, 'con': 10, 'hi': -15},
+  'Winter Clean': {'tmp': -18, 'sat': -8, 'con': 8, 'wh': 12, 'sh': 12},
+  'Tropical Pop': {'vib': 38, 'sat': 18, 'con': 12, 'tmp': 8, 'dh': 5},
+  'Minimal Neutral': {'sat': -18, 'con': 4, 'exp': 5, 'sh': 10, 'vib': 4},
 };
 const rawExt = {'dng', 'cr2', 'cr3', 'nef', 'nrw', 'arw', 'orf', 'rw2', 'raf', 'pef', 'srw', '3fr', 'erf', 'kdc', 'mrw', 'raw'};
 const allExt = ['jpg', 'jpeg', 'png', 'webp', ...rawExt];
@@ -205,7 +255,7 @@ class _EditorState extends State<Editor> {
   bool shaderLoading = true;
   ui.Image? image;
   Map<String, double> p = full({});
-  String cur = 'exp', mode = 'light', preset = 'Original';
+  String cur = 'exp', mode = 'edit', preset = 'Original';
   bool before = false;
   String fmt = 'jpg';
   double q = 95;
@@ -215,6 +265,9 @@ class _EditorState extends State<Editor> {
   String cropPreset = 'Free';
   int socialW = 0, socialH = 0;
   String socialName = '';
+  String presetCategory = 'All';
+  List<String> aiPresetSuggestions = [];
+  String aiPresetNote = 'Analyze a photo to find suitable looks';
   final TransformationController _viewTransform = TransformationController();
 
   @override
@@ -261,6 +314,35 @@ class _EditorState extends State<Editor> {
       ..showSnackBar(SnackBar(content: Text(t), duration: const Duration(seconds: 2)));
   }
 
+  // Lightweight offline image-statistics advisor. This is heuristic analysis,
+  // not a neural-network model; it never uploads the photograph.
+  Future<void> _analyzeForPresets(ui.Image source) async {
+    try {
+      final data = await source.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (data == null || !mounted) return;
+      final b = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      double lum = 0, sat = 0; int count = 0;
+      final step = math.max(4, ((source.width * source.height) ~/ 12000) * 4);
+      for (int i = 0; i + 2 < b.length; i += step) {
+        final r=b[i]/255, g=b[i+1]/255, bl=b[i+2]/255;
+        final mx=math.max(r, math.max(g,bl)), mn=math.min(r, math.min(g,bl));
+        lum += .2126*r + .7152*g + .0722*bl;
+        sat += mx == 0 ? 0 : (mx-mn)/mx; count++;
+      }
+      if (count == 0 || !mounted) return;
+      lum /= count; sat /= count;
+      final picks = <String>[];
+      if (lum < .32) { picks.addAll(['Wedding Airy','Product Clean','Travel Vivid']); aiPresetNote='Low-light image · consider brighter, detail-friendly looks'; }
+      else if (lum > .72) { picks.addAll(['Portrait Soft','Editorial Cream','Soft Matte']); aiPresetNote='Bright image · soft editorial looks may suit it'; }
+      else { picks.addAll(['Natural Clean','Portrait Soft','Landscape Natural']); aiPresetNote='Balanced exposure · versatile natural looks'; }
+      if (sat < .18) picks.addAll(['Travel Vivid','Tropical Pop']);
+      else if (sat > .48) picks.addAll(['Minimal Neutral','B&W Fine Art']);
+      if (lum < .24) picks.addAll(['Night Neon','Cinematic Teal']);
+      if (lum > .42 && lum < .68) picks.addAll(['Golden Hour','Analog Warm']);
+      setState(() { aiPresetSuggestions = picks.toSet().take(6).toList(); });
+    } catch (e) { debugPrint('Preset analysis: $e'); }
+  }
+
   Future<void> open() async {
     try {
       final r = await FilePicker.platform.pickFiles(
@@ -302,7 +384,7 @@ class _EditorState extends State<Editor> {
         p = full({});
         preset = 'Original';
         before = false;
-        mode = 'light';
+        mode = 'edit';
         rotationTurns = 0;
         cropPreset = 'Free';
         socialW = 0; socialH = 0;
@@ -310,6 +392,7 @@ class _EditorState extends State<Editor> {
         _viewTransform.value = Matrix4.identity();
       });
       previous?.dispose();
+      _analyzeForPresets(decoded);
       if (note.isNotEmpty) toast(note);
     } catch (e, st) {
       debugPrint('Lumière image-open error: $e\n$st');
@@ -614,29 +697,6 @@ class _EditorState extends State<Editor> {
       side: BorderSide(color: selected ? accent : Colors.white12), onSelected: (_) => onTap()),
   );
 
-  static const Map<String, List<String>> _toolGroups = {
-    'light': ['exp', 'con', 'hi', 'sh', 'wh', 'bl'],
-    'color': ['tmp', 'tint', 'vib', 'sat', 'bw'],
-    'detail': ['cla', 'sha'],
-    'effects': ['dh', 'fade', 'vig'],
-  };
-
-  List<(String, String, double)> _visibleTools() {
-    final allowed = _toolGroups[mode];
-    if (allowed == null) return const [];
-    return tools.where((tool) => allowed.contains(tool.$1)).toList();
-  }
-
-  void _selectWorkspace(String value) {
-    setState(() {
-      mode = value;
-      final available = _visibleTools();
-      if (available.isNotEmpty && !available.any((tool) => tool.$1 == cur)) {
-        cur = available.first.$1;
-      }
-    });
-  }
-
   Widget _modeButton(String value, String label, IconData icon) {
     final selected = mode == value;
     return Semantics(
@@ -644,7 +704,7 @@ class _EditorState extends State<Editor> {
       selected: selected,
       child: InkWell(
         borderRadius: BorderRadius.circular(13),
-        onTap: () => _selectWorkspace(value),
+        onTap: () => setState(() => mode = value),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 3),
@@ -724,8 +784,7 @@ class _EditorState extends State<Editor> {
   @override
   Widget build(BuildContext context) {
     final ready = image != null && prog != null;
-    final visibleTools = _visibleTools();
-    final tool = tools.firstWhere((t) => t.$1 == cur, orElse: () => visibleTools.isNotEmpty ? visibleTools.first : tools.first);
+    final tool = tools.firstWhere((t) => t.$1 == cur);
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
@@ -858,13 +917,13 @@ class _EditorState extends State<Editor> {
                     padding: const EdgeInsets.fromLTRB(18, 0, 18, 7),
                     child: Row(children: [
                       Expanded(child: Text(
-                        {'light': 'LIGHT', 'color': 'COLOR', 'detail': 'DETAIL', 'effects': 'EFFECTS', 'hsl': 'COLOR MIXER', 'curves': 'TONE CURVES', 'crop': 'COMPOSITION', 'presets': 'LOOKS'}[mode] ?? 'EDITING',
+                        {'edit': 'LIGHT & DETAIL', 'hsl': 'COLOR MIXER', 'curves': 'TONE CURVES', 'crop': 'COMPOSITION'}[mode] ?? 'EDITING',
                         style: const TextStyle(fontSize: 10, letterSpacing: 1.35, color: Colors.white54, fontWeight: FontWeight.w700),
                       )),
-                      if (_toolGroups.containsKey(mode)) Text('ADJUSTMENTS', style: TextStyle(fontSize: 9, letterSpacing: 1.1, color: accent.withOpacity(.75), fontWeight: FontWeight.w700)),
+                      if (mode == 'edit') Text('ADJUSTMENTS', style: TextStyle(fontSize: 9, letterSpacing: 1.1, color: accent.withOpacity(.75), fontWeight: FontWeight.w700)),
                     ]),
                   ),
-                if (_toolGroups.containsKey(mode))
+                if (mode == 'edit')
                   Padding(padding: const EdgeInsets.symmetric(horizontal: 18), child: Row(children: [
                     SizedBox(width: 86, child: Text(tool.$2, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600))),
                     Expanded(child: Slider(min: tool.$3, max: 100, value: p[cur]!, onChanged: (v) => setState(() { p[cur] = v; preset = ''; }))),
@@ -884,46 +943,29 @@ class _EditorState extends State<Editor> {
                   ])),
                   _curveEditor(),
                 ],
-                SizedBox(height: _toolGroups.containsKey(mode) ? 54 : (mode == 'crop' ? 44 : 96), child: ListView(
+                if (mode == 'presets' && ready) ...[
+                  Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 5), child: Row(children: [
+                    const Icon(Icons.auto_awesome, color: accent, size: 16), const SizedBox(width: 7),
+                    Expanded(child: Text('LUMIÈRE SMART MATCH  ·  $aiPresetNote', maxLines: 2, style: const TextStyle(fontSize: 10, color: Colors.white60))),
+                  ])),
+                  SizedBox(height: 76, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
+                    for (final n in aiPresetSuggestions) thumb(n),
+                  ])),
+                  SizedBox(height: 38, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
+                    for (final cat in presetGroups.keys) selectorChip(cat, presetCategory == cat, () => setState(() => presetCategory = cat)),
+                  ])),
+                ],
+                SizedBox(height: mode == 'edit' ? 54 : (mode == 'crop' ? 44 : 96), child: ListView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
-                    children: _toolGroups.containsKey(mode)
-                        ? [for (final t in visibleTools) chip(t.$1, t.$2)]
-                        : (mode == 'presets' && ready ? [for (final n in presets.keys) thumb(n)] : []))),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
-                  child: Row(children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 58,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          children: [
-                            for (final entry in [
-                              ('light', 'Light', Icons.wb_sunny_outlined),
-                              ('color', 'Color', Icons.palette_outlined),
-                              ('detail', 'Detail', Icons.center_focus_strong_outlined),
-                              ('effects', 'Effects', Icons.auto_awesome_outlined),
-                              ('hsl', 'HSL', Icons.tune_rounded),
-                              ('curves', 'Curves', Icons.show_chart_rounded),
-                              ('presets', 'Looks', Icons.collections_outlined),
-                              ('crop', 'Crop', Icons.crop_rounded),
-                            ])
-                              SizedBox(width: 76, child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 2),
-                                child: _modeButton(entry.$1, entry.$2, entry.$3),
-                              )),
-                          ],
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Reset all adjustments',
-                      onPressed: () => setState(() { p = full({}); preset = 'Original'; }),
-                      icon: const Icon(Icons.restart_alt_rounded, color: Colors.white54),
-                    ),
-                  ]),
-                ),
+                    children: mode == 'edit'
+                        ? [for (final t in tools) chip(t.$1, t.$2)]
+                        : (mode == 'presets' && ready ? [for (final n in (presetGroups[presetCategory] ?? presetGroups['All']!)) thumb(n)] : []))),
+                Padding(padding: const EdgeInsets.fromLTRB(10, 4, 10, 2), child: Row(children: [
+                  for (final entry in [('edit', 'Tune', Icons.tune_rounded), ('hsl', 'Color', Icons.palette_outlined), ('curves', 'Curves', Icons.show_chart_rounded), ('presets', 'Looks', Icons.auto_awesome_outlined), ('crop', 'Crop', Icons.crop_rounded)])
+                    Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: _modeButton(entry.$1, entry.$2, entry.$3))),
+                  IconButton(tooltip: 'Reset all adjustments', onPressed: () => setState(() { p = full({}); preset = 'Original'; }), icon: const Icon(Icons.restart_alt_rounded, color: Colors.white54)),
+                ])),
               ])),
         ]),
       ),
