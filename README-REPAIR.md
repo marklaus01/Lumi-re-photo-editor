@@ -39,3 +39,7 @@ This update improves control hierarchy, adjustment tile legibility, active tool 
 
 
 Preset Studio: 40 original adjustment recipes in organized categories. Smart Match uses on-device brightness/saturation heuristics; it is not neural AI and does not upload images.
+
+
+## Offline Smart Match 2.0
+The Looks panel now reports estimated exposure class, tonal contrast, color saturation, clipped highlight/shadow percentages, and locally ranked preset suggestions. It samples the decoded image on-device and does not upload it. The current engine is statistical and rule-based; it does not yet identify semantic subjects/scenes with a trained neural model.
