@@ -112,6 +112,24 @@ void drawShader(Canvas c, Size s, ui.Image i, ui.FragmentProgram prog, Map<Strin
   c.drawRect(Offset.zero & s, Paint()..shader = sh);
 }
 
+// Offline image-analysis result. These measurements are deterministic image
+// statistics; they are not presented as neural-network scene recognition.
+class OfflinePhotoAnalysis {
+  final double meanLuma, p10, median, p90, meanSaturation;
+  final double shadowClip, highlightClip, warmth;
+  final String exposureLabel, contrastLabel, colorLabel;
+  final List<String> recommendations;
+  final String explanation;
+  const OfflinePhotoAnalysis({
+    required this.meanLuma, required this.p10, required this.median,
+    required this.p90, required this.meanSaturation, required this.shadowClip,
+    required this.highlightClip, required this.warmth,
+    required this.exposureLabel, required this.contrastLabel,
+    required this.colorLabel, required this.recommendations,
+    required this.explanation,
+  });
+}
+
 // ---- RAW: find the largest JPEG preview embedded in the file ----
 int jpgEnd(Uint8List b, int s) {
   var i = s + 2;
@@ -160,10 +178,10 @@ Uint8List _encode(Map<String, dynamic> m) {
   if (ratio != null && ratio > 0) {
     final current = im.width / im.height;
     if (current > ratio) {
-      final cropW = math.max(1, (im.height * ratio).round());
+      final cropW = math.max(1, (im.height * ratio).round()).toInt();
       im = img.copyCrop(im, x: (im.width - cropW) ~/ 2, y: 0, width: cropW, height: im.height);
     } else if (current < ratio) {
-      final cropH = math.max(1, (im.width / ratio).round());
+      final cropH = math.max(1, (im.width / ratio).round()).toInt();
       im = img.copyCrop(im, x: 0, y: (im.height - cropH) ~/ 2, width: im.width, height: cropH);
     }
   }
@@ -268,6 +286,8 @@ class _EditorState extends State<Editor> {
   String presetCategory = 'All';
   List<String> aiPresetSuggestions = [];
   String aiPresetNote = 'Analyze a photo to find suitable looks';
+  OfflinePhotoAnalysis? photoAnalysis;
+  bool analyzingPhoto = false;
   final TransformationController _viewTransform = TransformationController();
 
   @override
@@ -314,33 +334,116 @@ class _EditorState extends State<Editor> {
       ..showSnackBar(SnackBar(content: Text(t), duration: const Duration(seconds: 2)));
   }
 
-  // Lightweight offline image-statistics advisor. This is heuristic analysis,
-  // not a neural-network model; it never uploads the photograph.
+  // Offline Smart Match 2.0: samples the decoded image locally, builds a
+  // luminance histogram, estimates clipping/contrast/color balance, then
+  // ranks Lumiere's own preset recipes with transparent rule-based scoring.
+  // No network calls or image uploads are performed. This is not a neural model.
   Future<void> _analyzeForPresets(ui.Image source) async {
+    if (analyzingPhoto) return;
+    setState(() => analyzingPhoto = true);
     try {
       final data = await source.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (data == null || !mounted) return;
-      final b = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-      double lum = 0, sat = 0; int count = 0;
-      final step = math.max(4, ((source.width * source.height) ~/ 12000) * 4);
-      for (int i = 0; i + 2 < b.length; i += step) {
-        final r=b[i]/255, g=b[i+1]/255, bl=b[i+2]/255;
-        final mx=math.max(r, math.max(g,bl)), mn=math.min(r, math.min(g,bl));
-        lum += .2126*r + .7152*g + .0722*bl;
-        sat += mx == 0 ? 0 : (mx-mn)/mx; count++;
+      final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final pixels = source.width * source.height;
+      final stride = math.max(1, (pixels / 18000).ceil()).toInt();
+      final hist = List<int>.filled(256, 0);
+      double lumSum = 0, satSum = 0, warmSum = 0;
+      var count = 0, shadows = 0, highlights = 0;
+      for (var px = 0; px < pixels; px += stride) {
+        final i = px * 4;
+        if (i + 2 >= bytes.length) break;
+        final r = bytes[i] / 255.0;
+        final g = bytes[i + 1] / 255.0;
+        final b = bytes[i + 2] / 255.0;
+        final y = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
+        final mx = math.max(r, math.max(g, b));
+        final mn = math.min(r, math.min(g, b));
+        final sat = mx <= 0.0001 ? 0.0 : (mx - mn) / mx;
+        lumSum += y;
+        satSum += sat;
+        warmSum += r - b;
+        hist[(y * 255).round().clamp(0, 255).toInt()]++;
+        if (y <= 0.025) shadows++;
+        if (y >= 0.985) highlights++;
+        count++;
       }
       if (count == 0 || !mounted) return;
-      lum /= count; sat /= count;
+      double percentile(double fraction) {
+        final target = (count * fraction).ceil();
+        var cumulative = 0;
+        for (var i = 0; i < hist.length; i++) {
+          cumulative += hist[i];
+          if (cumulative >= target) return i / 255.0;
+        }
+        return 1;
+      }
+      final lum = lumSum / count;
+      final sat = satSum / count;
+      final p10 = percentile(.10), med = percentile(.50), p90 = percentile(.90);
+      final range = p90 - p10;
+      final shadowClip = shadows / count;
+      final highlightClip = highlights / count;
+      final warmth = warmSum / count;
       final picks = <String>[];
-      if (lum < .32) { picks.addAll(['Wedding Airy','Product Clean','Travel Vivid']); aiPresetNote='Low-light image · consider brighter, detail-friendly looks'; }
-      else if (lum > .72) { picks.addAll(['Portrait Soft','Editorial Cream','Soft Matte']); aiPresetNote='Bright image · soft editorial looks may suit it'; }
-      else { picks.addAll(['Natural Clean','Portrait Soft','Landscape Natural']); aiPresetNote='Balanced exposure · versatile natural looks'; }
-      if (sat < .18) picks.addAll(['Travel Vivid','Tropical Pop']);
-      else if (sat > .48) picks.addAll(['Minimal Neutral','B&W Fine Art']);
-      if (lum < .24) picks.addAll(['Night Neon','Cinematic Teal']);
-      if (lum > .42 && lum < .68) picks.addAll(['Golden Hour','Analog Warm']);
-      setState(() { aiPresetSuggestions = picks.toSet().take(6).toList(); });
-    } catch (e) { debugPrint('Preset analysis: $e'); }
+      final reasons = <String>[];
+
+      // Exposure-aware recommendations avoid aggressively brightening an
+      // image that already has substantial highlight clipping.
+      if (lum < .27 && highlightClip < .035) {
+        picks.addAll(['Natural Clean', 'Portrait Soft', 'Product Clean']);
+        reasons.add('The image is relatively dark; restrained shadow recovery may help.');
+      } else if (lum > .76 || highlightClip > .12) {
+        picks.addAll(['Soft Matte', 'Portrait Soft', 'Editorial Cream']);
+        reasons.add('The image is bright; softer contrast may preserve a gentle look.');
+      } else {
+        picks.addAll(['Natural Clean', 'Minimal Neutral', 'Portrait Soft']);
+        reasons.add('Exposure is broadly balanced; natural looks are a safe starting point.');
+      }
+      if (range < .34) {
+        picks.addAll(['Fashion Editorial', 'Landscape Drama']);
+        reasons.add('The tonal range is compressed; a contrast-focused look may add depth.');
+      } else if (range > .78) {
+        picks.addAll(['B&W Fine Art', 'Landscape Natural', 'Wedding Film']);
+        reasons.add('The image has a wide tonal range; protect highlights and shadows.');
+      }
+      if (sat < .16) {
+        picks.addAll(['Travel Vivid', 'Tropical Pop', 'Food Fresh']);
+      } else if (sat > .52) {
+        picks.addAll(['Minimal Neutral', 'Skin Neutral', 'B&W Fine Art']);
+        reasons.add('Colors are already strong; restrained saturation may avoid oversaturation.');
+      }
+      if (warmth > .075) picks.addAll(['Analog Cool', 'Winter Clean', 'Skin Neutral']);
+      if (warmth < -.075) picks.addAll(['Portrait Warm', 'Golden Hour', 'Analog Warm']);
+      if (lum < .22 && range > .42) picks.addAll(['Night Neon', 'Cinematic Teal', 'Neo Noir']);
+      if (lum > .40 && lum < .70 && sat > .20) picks.addAll(['Golden Hour', 'Landscape Natural', 'Travel Vivid']);
+
+      // Stable unique ranking: preserve first occurrence, then fill to six.
+      final ranked = picks.toSet().take(6).toList();
+      final exposureLabel = lum < .27 ? 'Low-key' : lum > .76 ? 'High-key' : 'Balanced';
+      final contrastLabel = range < .34 ? 'Low contrast' : range > .78 ? 'High contrast' : 'Moderate contrast';
+      final colorLabel = sat < .16 ? 'Muted' : sat > .52 ? 'Highly saturated' : 'Moderate color';
+      final note = '$exposureLabel · $contrastLabel · $colorLabel';
+      final analysis = OfflinePhotoAnalysis(
+        meanLuma: lum, p10: p10, median: med, p90: p90,
+        meanSaturation: sat, shadowClip: shadowClip,
+        highlightClip: highlightClip, warmth: warmth,
+        exposureLabel: exposureLabel, contrastLabel: contrastLabel,
+        colorLabel: colorLabel, recommendations: ranked,
+        explanation: reasons.take(2).join(' '),
+      );
+      if (!mounted) return;
+      setState(() {
+        photoAnalysis = analysis;
+        aiPresetSuggestions = ranked;
+        aiPresetNote = note;
+      });
+    } catch (e) {
+      debugPrint('Offline photo analysis: $e');
+      if (mounted) toast('Image analysis could not be completed');
+    } finally {
+      if (mounted) setState(() => analyzingPhoto = false);
+    }
   }
 
   Future<void> open() async {
@@ -389,6 +492,9 @@ class _EditorState extends State<Editor> {
         cropPreset = 'Free';
         socialW = 0; socialH = 0;
         socialName = '';
+        photoAnalysis = null;
+        aiPresetSuggestions = [];
+        aiPresetNote = 'Analyzing photo…';
         _viewTransform.value = Matrix4.identity();
       });
       previous?.dispose();
@@ -411,8 +517,8 @@ class _EditorState extends State<Editor> {
       final im = image!;
       final sourceLongEdge = math.max(im.width, im.height);
       final sc = (size > 0 && size < sourceLongEdge) ? size / sourceLongEdge : 1.0;
-      final sourceW = math.max(1, (im.width * sc).round());
-      final sourceH = math.max(1, (im.height * sc).round());
+      final sourceW = math.max(1, (im.width * sc).round()).toInt();
+      final sourceH = math.max(1, (im.height * sc).round()).toInt();
       final w = rotationTurns.isOdd ? sourceH : sourceW;
       final h = rotationTurns.isOdd ? sourceW : sourceH;
       final pixelCount = w * h;
@@ -781,6 +887,12 @@ class _EditorState extends State<Editor> {
     );
   }
 
+  Widget _analysisPill(String label, String value) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+    decoration: BoxDecoration(color: const Color(0xFF252830), borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFF3A3D44))),
+    child: Text('$label: $value', style: const TextStyle(fontSize: 9, color: Colors.white70)),
+  );
+
   @override
   Widget build(BuildContext context) {
     final ready = image != null && prog != null;
@@ -944,9 +1056,23 @@ class _EditorState extends State<Editor> {
                   _curveEditor(),
                 ],
                 if (mode == 'presets' && ready) ...[
-                  Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 5), child: Row(children: [
+                  Padding(padding: const EdgeInsets.fromLTRB(16, 4, 12, 5), child: Row(children: [
                     const Icon(Icons.auto_awesome, color: accent, size: 16), const SizedBox(width: 7),
-                    Expanded(child: Text('LUMIÈRE SMART MATCH  ·  $aiPresetNote', maxLines: 2, style: const TextStyle(fontSize: 10, color: Colors.white60))),
+                    Expanded(child: Text('LUMIÈRE SMART MATCH 2.0  ·  $aiPresetNote', maxLines: 2, style: const TextStyle(fontSize: 10, color: Colors.white60))),
+                    IconButton(tooltip: 'Analyze photo again', visualDensity: VisualDensity.compact,
+                      onPressed: analyzingPhoto || image == null ? null : () => _analyzeForPresets(image!),
+                      icon: analyzingPhoto ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh, size: 17, color: accent)),
+                  ])),
+                  if (photoAnalysis != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 7), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Wrap(spacing: 6, runSpacing: 5, children: [
+                      _analysisPill('Exposure', photoAnalysis!.exposureLabel),
+                      _analysisPill('Tones', photoAnalysis!.contrastLabel),
+                      _analysisPill('Color', photoAnalysis!.colorLabel),
+                      _analysisPill('Clipped highlights', '${(photoAnalysis!.highlightClip * 100).toStringAsFixed(1)}%'),
+                      _analysisPill('Clipped shadows', '${(photoAnalysis!.shadowClip * 100).toStringAsFixed(1)}%'),
+                    ]),
+                    if (photoAnalysis!.explanation.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 5), child: Text(photoAnalysis!.explanation, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9, color: Colors.white38))),
+                    const Padding(padding: EdgeInsets.only(top: 4), child: Text('ON-DEVICE STATISTICAL ANALYSIS · NO UPLOAD', style: TextStyle(fontSize: 8, letterSpacing: .8, color: Colors.white30))),
                   ])),
                   SizedBox(height: 76, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
                     for (final n in aiPresetSuggestions) thumb(n),
