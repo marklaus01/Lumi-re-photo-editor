@@ -51,3 +51,11 @@ Validation: ZIP integrity and source-level checks only; Flutter/GLSL compilation
 - Added 40 original adjustable preset recipes across portrait, wedding, cinematic, film, landscape, street, food/product, creative and monochrome categories.
 - Added an offline image-statistics Smart Match that recommends looks using sampled brightness and saturation. This is heuristic analysis, not a trained AI model.
 - Presets remain editable adjustment recipes; applying a new preset replaces the current global adjustment values.
+
+
+## Offline Smart Match 2.0
+- Added local luminance histogram sampling and percentile-based tonal range analysis.
+- Added estimates for clipped shadows/highlights, average saturation, and red/blue warmth bias.
+- Improved preset suggestions using multiple measured image characteristics.
+- Added a compact analysis summary and re-analyze control in Looks.
+- Analysis runs on the decoded image on-device; no image upload or network request is made. This is statistical/rule-based analysis, not a trained neural-network model or semantic scene recognition.
