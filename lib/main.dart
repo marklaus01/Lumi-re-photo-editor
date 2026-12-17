@@ -288,6 +288,8 @@ class _EditorState extends State<Editor> {
   String aiPresetNote = 'Analyze a photo to find suitable looks';
   OfflinePhotoAnalysis? photoAnalysis;
   bool analyzingPhoto = false;
+  int _analysisGeneration = 0;
+  int _openGeneration = 0;
   final TransformationController _viewTransform = TransformationController();
 
   @override
@@ -339,13 +341,31 @@ class _EditorState extends State<Editor> {
   // ranks Lumiere's own preset recipes with transparent rule-based scoring.
   // No network calls or image uploads are performed. This is not a neural model.
   Future<void> _analyzeForPresets(ui.Image source) async {
-    if (analyzingPhoto) return;
-    setState(() => analyzingPhoto = true);
+    final generation = ++_analysisGeneration;
+    if (mounted) setState(() => analyzingPhoto = true);
+    ui.Image? analysisImage;
     try {
-      final data = await source.toByteData(format: ui.ImageByteFormat.rawRgba);
-      if (data == null || !mounted) return;
+      // Analyze a bounded thumbnail to avoid allocating a full-resolution RGBA
+      // buffer for very large camera images. The original remains untouched.
+      final scale = math.min(1.0, 512.0 / math.max(source.width, source.height));
+      final aw = math.max(1, (source.width * scale).round()).toInt();
+      final ah = math.max(1, (source.height * scale).round()).toInt();
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawImageRect(source, Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble()),
+          Rect.fromLTWH(0, 0, aw.toDouble(), ah.toDouble()), Paint()..filterQuality = FilterQuality.low);
+      final picture = recorder.endRecording();
+      try {
+        final scaledImage = await picture.toImage(aw, ah);
+        analysisImage = scaledImage;
+      } finally {
+        picture.dispose();
+      }
+      if (!mounted || generation != _analysisGeneration) return;
+      final data = await analysisImage!.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (data == null || !mounted || generation != _analysisGeneration) return;
       final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-      final pixels = source.width * source.height;
+      final pixels = analysisImage!.width * analysisImage.height;
       final stride = math.max(1, (pixels / 18000).ceil()).toInt();
       final hist = List<int>.filled(256, 0);
       double lumSum = 0, satSum = 0, warmSum = 0;
@@ -368,7 +388,7 @@ class _EditorState extends State<Editor> {
         if (y >= 0.985) highlights++;
         count++;
       }
-      if (count == 0 || !mounted) return;
+      if (count == 0 || !mounted || generation != _analysisGeneration) return;
       double percentile(double fraction) {
         final target = (count * fraction).ceil();
         var cumulative = 0;
@@ -389,13 +409,13 @@ class _EditorState extends State<Editor> {
       final reasons = <String>[];
 
       // Exposure-aware recommendations avoid aggressively brightening an
-      // image that already has substantial highlight clipping.
+      // image that already has many near-white pixels.
       if (lum < .27 && highlightClip < .035) {
         picks.addAll(['Natural Clean', 'Portrait Soft', 'Product Clean']);
         reasons.add('The image is relatively dark; restrained shadow recovery may help.');
       } else if (lum > .76 || highlightClip > .12) {
         picks.addAll(['Soft Matte', 'Portrait Soft', 'Editorial Cream']);
-        reasons.add('The image is bright; softer contrast may preserve a gentle look.');
+        reasons.add('The image is bright overall; a softer look may be a suitable starting point.');
       } else {
         picks.addAll(['Natural Clean', 'Minimal Neutral', 'Portrait Soft']);
         reasons.add('Exposure is broadly balanced; natural looks are a safe starting point.');
@@ -413,8 +433,10 @@ class _EditorState extends State<Editor> {
         picks.addAll(['Minimal Neutral', 'Skin Neutral', 'B&W Fine Art']);
         reasons.add('Colors are already strong; restrained saturation may avoid oversaturation.');
       }
-      if (warmth > .075) picks.addAll(['Analog Cool', 'Winter Clean', 'Skin Neutral']);
-      if (warmth < -.075) picks.addAll(['Portrait Warm', 'Golden Hour', 'Analog Warm']);
+      // RGB red/blue bias is content-dependent; use it only as a weak style
+      // ranking hint, never as a measured Kelvin/white-balance diagnosis.
+      if (warmth > .11) picks.addAll(['Analog Cool', 'Winter Clean']);
+      if (warmth < -.11) picks.addAll(['Portrait Warm', 'Golden Hour']);
       if (lum < .22 && range > .42) picks.addAll(['Night Neon', 'Cinematic Teal', 'Neo Noir']);
       if (lum > .40 && lum < .70 && sat > .20) picks.addAll(['Golden Hour', 'Landscape Natural', 'Travel Vivid']);
 
@@ -430,9 +452,9 @@ class _EditorState extends State<Editor> {
         highlightClip: highlightClip, warmth: warmth,
         exposureLabel: exposureLabel, contrastLabel: contrastLabel,
         colorLabel: colorLabel, recommendations: ranked,
-        explanation: reasons.take(2).join(' '),
+        explanation: "${reasons.take(2).join(' ')} Color warmth is only an RGB bias estimate, not a Kelvin measurement.",
       );
-      if (!mounted) return;
+      if (!mounted || generation != _analysisGeneration) return;
       setState(() {
         photoAnalysis = analysis;
         aiPresetSuggestions = ranked;
@@ -440,17 +462,19 @@ class _EditorState extends State<Editor> {
       });
     } catch (e) {
       debugPrint('Offline photo analysis: $e');
-      if (mounted) toast('Image analysis could not be completed');
+      if (mounted && generation == _analysisGeneration) toast('Image analysis could not be completed');
     } finally {
-      if (mounted) setState(() => analyzingPhoto = false);
+      analysisImage?.dispose();
+      if (mounted && generation == _analysisGeneration) setState(() => analyzingPhoto = false);
     }
   }
 
   Future<void> open() async {
+    final openGeneration = ++_openGeneration;
     try {
       final r = await FilePicker.platform.pickFiles(
           type: FileType.any, withData: true);
-      if (r == null || r.files.isEmpty) return;
+      if (r == null || r.files.isEmpty || !mounted || openGeneration != _openGeneration) return;
       final f = r.files.single;
       final bytesFromPicker = f.bytes;
       if (bytesFromPicker == null || bytesFromPicker.isEmpty) {
@@ -468,6 +492,7 @@ class _EditorState extends State<Editor> {
         note = 'RAW embedded JPEG preview loaded — sensor RAW development is not available yet';
       }
 
+      if (!mounted || openGeneration != _openGeneration) return;
       final codec = await ui.instantiateImageCodec(bytes);
       ui.Image decoded;
       try {
@@ -477,10 +502,12 @@ class _EditorState extends State<Editor> {
         codec.dispose();
       }
 
-      if (!mounted) {
+      if (!mounted || openGeneration != _openGeneration) {
         decoded.dispose();
         return;
       }
+      // Invalidate any analysis still running for the previous photograph.
+      _analysisGeneration++;
       final previous = image;
       setState(() {
         image = decoded;
@@ -493,6 +520,7 @@ class _EditorState extends State<Editor> {
         socialW = 0; socialH = 0;
         socialName = '';
         photoAnalysis = null;
+        analyzingPhoto = false;
         aiPresetSuggestions = [];
         aiPresetNote = 'Analyzing photo…';
         _viewTransform.value = Matrix4.identity();
@@ -502,7 +530,9 @@ class _EditorState extends State<Editor> {
       if (note.isNotEmpty) toast(note);
     } catch (e, st) {
       debugPrint('Lumière image-open error: $e\n$st');
-      toast('Could not open that photo. Try a supported JPG or PNG file.');
+      if (mounted && openGeneration == _openGeneration) {
+        toast('Could not open that photo. Try a supported JPG or PNG file.');
+      }
     }
   }
 
@@ -586,9 +616,16 @@ class _EditorState extends State<Editor> {
   void cropSheet() {
     if (image == null) return toast('Open a photo first');
     const options = ['Free', '1:1', '4:5', '5:4', '3:2', '2:3', '16:9', '9:16', '4:3'];
-    showModalBottomSheet<void>(context: context, showDragHandle: true, builder: (ctx) => StatefulBuilder(builder: (ctx, localSet) => Padding(
-      padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, localSet) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .86),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(18, 0, 18, 24 + MediaQuery.viewInsetsOf(ctx).bottom),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Crop & Aspect Ratio', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
         const Text('Applies a centered crop on export. Original photo remains unchanged.', style: TextStyle(color: Colors.white54, fontSize: 12)),
@@ -596,8 +633,10 @@ class _EditorState extends State<Editor> {
         Wrap(spacing: 8, runSpacing: 8, children: [for (final v in options) ChoiceChip(label: Text(v), selected: cropPreset == v, onSelected: (_) => localSet(() { cropPreset = v; socialW = 0; socialH = 0; socialName = '';  }))]),
         const SizedBox(height: 14),
         SizedBox(width: double.infinity, child: FilledButton(onPressed: () { Navigator.pop(ctx); setState(() {}); toast('Crop ratio set to $cropPreset'); }, child: const Text('Apply crop ratio'))),
-      ]),
-    )));
+          ]),
+        ),
+      )),
+    );
   }
 
   int _recommendedSocialQuality(int w, int h) {
@@ -644,6 +683,8 @@ class _EditorState extends State<Editor> {
     showModalBottomSheet<void>(
         context: context,
         showDragHandle: true,
+        isScrollControlled: true,
+        useSafeArea: true,
         builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
               final m = math.max(image!.width, image!.height);
               final sc = (size > 0 && size < m) ? size / m : 1.0;
@@ -656,9 +697,11 @@ class _EditorState extends State<Editor> {
                               side: BorderSide(color: on ? accent : Colors.white24)),
                           onPressed: () => set(f),
                           child: Text(t, style: const TextStyle(fontSize: 12)))));
-              return Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              return ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .88),
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(18, 0, 18, 18 + MediaQuery.viewInsetsOf(ctx).bottom),
+                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                     const Text('Export', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 10),
                     const Text('Social media size', style: TextStyle(color: Colors.white54, fontSize: 12)),
@@ -717,7 +760,8 @@ class _EditorState extends State<Editor> {
                         style: const TextStyle(color: Colors.white54, fontSize: 12)))),
                     SizedBox(width: double.infinity, child: FilledButton(
                         onPressed: () { Navigator.pop(ctx); save(); }, child: const Text('Save'))),
-                  ]));
+                    ]),
+                  ));
             }));
   }
 
@@ -852,7 +896,7 @@ class _EditorState extends State<Editor> {
     });
   }
 
-  Widget _curveEditor() {
+  Widget _curveEditor({bool compact = false}) {
     final values = _curveValues();
     final colors = [accent, const Color(0xFFFF6B68), const Color(0xFF65D58A), const Color(0xFF68A9FF)];
     final color = colors[curveChannel];
@@ -864,8 +908,8 @@ class _EditorState extends State<Editor> {
           Text('Point ${curvePoint + 1} · ${[0,25,50,75,100][curvePoint]}%', style: const TextStyle(fontSize: 10, color: Colors.white54)),
           IconButton(tooltip: 'Reset selected curve', visualDensity: VisualDensity.compact, iconSize: 18, onPressed: () => setState(() { for (var i=0;i<5;i++) { p[curveKey(curveChannel,i)] = 0; } curvePoint=2; }), icon: const Icon(Icons.restart_alt_rounded, color: Colors.white70)),
         ]),
-        SizedBox(height: 174, child: LayoutBuilder(builder: (context, constraints) {
-          final graphSize = Size(constraints.maxWidth, 174);
+        SizedBox(height: compact ? 108 : 144, child: LayoutBuilder(builder: (context, constraints) {
+          final graphSize = Size(constraints.maxWidth, constraints.maxHeight);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onPanDown: (d) => _moveCurvePoint(d.localPosition, graphSize),
@@ -894,207 +938,194 @@ class _EditorState extends State<Editor> {
   );
 
   @override
-  Widget build(BuildContext context) {
+  Widget _buildHeader({required bool compact}) {
+    return Container(
+      height: compact ? 54 : 66,
+      padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 17),
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF292C33)))),
+      child: Row(children: [
+        Container(width: 34, height: 34, decoration: BoxDecoration(color: accent.withOpacity(.14), borderRadius: BorderRadius.circular(11)), child: const Icon(Icons.camera_alt_rounded, color: accent, size: 19)),
+        const SizedBox(width: 10),
+        const Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('LUMIÈRE', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, letterSpacing: 2.1)),
+          Text('PRO PHOTO WORKSPACE', style: TextStyle(fontSize: 8, color: Colors.white38, letterSpacing: 1.2)),
+        ])),
+        IconButton(tooltip: 'Open photo', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add_photo_alternate_outlined), onPressed: open),
+        const SizedBox(width: 3),
+        FilledButton.icon(onPressed: exportSheet, icon: const Icon(Icons.file_download_outlined, size: 16), label: Text(compact ? 'Save' : 'Export'), style: FilledButton.styleFrom(padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 14, vertical: 10), backgroundColor: accent, foregroundColor: const Color(0xFF171717))),
+      ]),
+    );
+  }
+
+  Widget _buildPreview() {
+    final ready = image != null && prog != null;
+    return ready
+      ? Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: const Color(0xFF08090B), borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFF30333A))),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(19),
+              child: LayoutBuilder(builder: (context, bounds) => Stack(children: [
+                Positioned.fill(child: InteractiveViewer(
+                  transformationController: _viewTransform, minScale: 1, maxScale: 5,
+                  panEnabled: true, scaleEnabled: true, boundaryMargin: const EdgeInsets.all(80),
+                  child: Center(child: GestureDetector(
+                    onLongPressStart: (_) => setState(() => before = true),
+                    onLongPressEnd: (_) => setState(() => before = false),
+                    child: RotatedBox(quarterTurns: rotationTurns, child: AspectRatio(
+                      aspectRatio: image!.width / image!.height,
+                      child: CustomPaint(painter: _P((c, size) {
+                        if (before) {
+                          c.drawImageRect(image!, Rect.fromLTWH(0, 0, image!.width.toDouble(), image!.height.toDouble()), Offset.zero & size, Paint());
+                        } else {
+                          drawShader(c, size, image!, prog!, p);
+                        }
+                      }, repaintKey: Object.hash(image!.hashCode, prog.hashCode, before, rotationTurns, Object.hashAll(p.entries.map((e) => Object.hash(e.key, e.value))))),
+                    )),
+                  )),
+                )),
+                ),
+                Positioned(top: 8, right: 8, child: Container(
+                  decoration: BoxDecoration(color: const Color(0xCC191B20), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white12)),
+                  child: Wrap(spacing: 0, children: [
+                    IconButton(visualDensity: VisualDensity.compact, tooltip: 'Crop & aspect ratio', onPressed: cropSheet, icon: const Icon(Icons.crop_rounded, color: accent)),
+                    IconButton(visualDensity: VisualDensity.compact, tooltip: 'Rotate left', onPressed: rotateLeft, icon: const Icon(Icons.rotate_left_rounded, color: accent)),
+                    IconButton(visualDensity: VisualDensity.compact, tooltip: 'Rotate right', onPressed: rotateRight, icon: const Icon(Icons.rotate_right_rounded, color: accent)),
+                    IconButton(visualDensity: VisualDensity.compact, tooltip: 'Reset view and rotation', onPressed: resetView, icon: const Icon(Icons.fit_screen_rounded, color: Colors.white70)),
+                  ]),
+                )),
+                Positioned(bottom: 8, left: 8, child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(color: const Color(0xCC191B20), borderRadius: BorderRadius.circular(20)),
+                  child: ValueListenableBuilder<Matrix4>(valueListenable: _viewTransform, builder: (context, matrix, child) => Text('${(matrix.getMaxScaleOnAxis() * 100).round()}% · Hold to compare', style: const TextStyle(fontSize: 10, color: Colors.white70))),
+                )),
+              ])),
+            ),
+          ),
+        )
+      : Center(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('◐', style: TextStyle(fontSize: 44, color: Colors.white54)),
+          const SizedBox(height: 8),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: Text(shaderLoading ? 'Preparing photo engine…' : (shaderError ?? 'A considered workspace for your photography.\nPrivate editing, crafted with precision.'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54))),
+          const SizedBox(height: 14),
+          if (!shaderLoading && shaderError == null) FilledButton(onPressed: open, child: const Text('Open a photo')),
+          if (shaderError != null) OutlinedButton(onPressed: _loadShader, child: const Text('Retry photo engine')),
+        ])));
+  }
+
+  Widget _buildControlPanel({required bool landscape}) {
     final ready = image != null && prog != null;
     final tool = tools.firstWhere((t) => t.$1 == cur);
+    final content = Column(mainAxisSize: MainAxisSize.min, children: [
+      if (mode == 'crop') Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7), child: Row(children: [
+        Expanded(child: Text('Crop ratio: $cropPreset', style: const TextStyle(color: Colors.white70, fontSize: 12))),
+        OutlinedButton.icon(onPressed: cropSheet, icon: const Icon(Icons.crop, size: 16), label: const Text('Choose')),
+      ])),
+      if (ready && mode != 'presets') Padding(padding: const EdgeInsets.fromLTRB(14, 2, 14, 6), child: Row(children: [
+        Expanded(child: Text({'edit':'LIGHT & DETAIL','hsl':'COLOR MIXER','curves':'TONE CURVES','crop':'COMPOSITION'}[mode] ?? 'EDITING', style: const TextStyle(fontSize: 10, letterSpacing: 1.2, color: Colors.white54, fontWeight: FontWeight.w700))),
+        if (mode == 'edit') Text('ADJUSTMENTS', style: TextStyle(fontSize: 9, letterSpacing: 1, color: accent.withOpacity(.75), fontWeight: FontWeight.w700)),
+      ])),
+      if (mode == 'edit') Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
+        SizedBox(width: landscape ? 72 : 86, child: Text(tool.$2, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600))),
+        Expanded(child: Slider(min: tool.$3, max: 100, value: p[cur]!, onChanged: (v) => setState(() { p[cur] = v; preset = ''; }))),
+        GestureDetector(onTap: () => setState(() => p[cur] = 0), child: SizedBox(width: 34, child: Text('${p[cur]!.round()}', textAlign: TextAlign.right))),
+      ])),
+      if (mode == 'hsl') ...[
+        SizedBox(height: 42, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 10), children: [for (var i = 0; i < hslColors.length; i++) selectorChip(hslColors[i], hslIndex == i, () => setState(() => hslIndex = i))])),
+        valueSlider('Hue', 'h$hslIndex'), valueSlider('Saturation', 's$hslIndex'), valueSlider('Luminance', 'l$hslIndex'),
+      ],
+      if (mode == 'curves') ...[
+        SizedBox(height: 42, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 10), children: [for (var i = 0; i < curveChannels.length; i++) selectorChip(curveChannels[i], curveChannel == i, () => setState(() { curveChannel = i; curvePoint = 2; }))])),
+        _curveEditor(compact: landscape),
+      ],
+      if (mode == 'presets' && ready) ...[
+        Padding(padding: const EdgeInsets.fromLTRB(12, 4, 8, 5), child: Row(children: [
+          const Icon(Icons.auto_awesome, color: accent, size: 16), const SizedBox(width: 6),
+          Expanded(child: Text('LUMIÈRE SMART MATCH 2.0 · $aiPresetNote', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: Colors.white60))),
+          IconButton(visualDensity: VisualDensity.compact, tooltip: 'Analyze photo again', onPressed: analyzingPhoto || image == null ? null : () => _analyzeForPresets(image!), icon: analyzingPhoto ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh, size: 17, color: accent)),
+        ])),
+        if (photoAnalysis != null) Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 7), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 5, runSpacing: 5, children: [
+            _analysisPill('Exposure', photoAnalysis!.exposureLabel), _analysisPill('Tones', photoAnalysis!.contrastLabel), _analysisPill('Color', photoAnalysis!.colorLabel),
+            _analysisPill('Near-white', '${(photoAnalysis!.highlightClip * 100).toStringAsFixed(1)}%'), _analysisPill('Near-black', '${(photoAnalysis!.shadowClip * 100).toStringAsFixed(1)}%'),
+          ]),
+          if (photoAnalysis!.explanation.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 5), child: Text(photoAnalysis!.explanation, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9, color: Colors.white38))),
+          const Padding(padding: EdgeInsets.only(top: 4), child: Text('ON-DEVICE STATISTICAL ANALYSIS · NO UPLOAD', style: TextStyle(fontSize: 8, letterSpacing: .8, color: Colors.white30))),
+        ])),
+        SizedBox(height: 76, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 10), children: [for (final n in aiPresetSuggestions) thumb(n)])),
+        SizedBox(height: 38, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 10), children: [for (final cat in presetGroups.keys) selectorChip(cat, presetCategory == cat, () => setState(() => presetCategory = cat))])),
+      ],
+      SizedBox(height: mode == 'edit' ? 54 : (mode == 'crop' ? 44 : 96), child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 10), children: mode == 'edit' ? [for (final t in tools) chip(t.$1, t.$2)] : (mode == 'presets' && ready ? [for (final n in (presetGroups[presetCategory] ?? presetGroups['All']!)) thumb(n)] : []))),
+    ]);
+    return Container(
+      decoration: BoxDecoration(color: const Color(0xFF181A1F), border: const Border(top: BorderSide(color: Color(0xFF343840))), borderRadius: BorderRadius.vertical(top: Radius.circular(landscape ? 16 : 22))),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(fit: FlexFit.loose, child: SingleChildScrollView(padding: EdgeInsets.only(top: 8, bottom: 4), child: content)),
+        SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(6, 2, 6, 5), child: Row(children: [
+          for (final entry in [('edit','Tune',Icons.tune_rounded),('hsl','Color',Icons.palette_outlined),('curves','Curves',Icons.show_chart_rounded),('presets','Looks',Icons.auto_awesome_outlined),('crop','Crop',Icons.crop_rounded)])
+            Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: _modeButton(entry.$1, entry.$2, entry.$3))),
+          IconButton(visualDensity: VisualDensity.compact, tooltip: 'Reset all adjustments', onPressed: () => setState(() { p = full({}); preset = 'Original'; }), icon: const Icon(Icons.restart_alt_rounded, color: Colors.white54)),
+        ]))),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
-        child: Column(children: [
-          Container(
-            height: 66,
-            padding: const EdgeInsets.symmetric(horizontal: 17),
-            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF292C33)))),
-            child: Row(children: [
-              Container(width: 34, height: 34, decoration: BoxDecoration(color: accent.withOpacity(.14), borderRadius: BorderRadius.circular(11)), child: const Icon(Icons.camera_alt_rounded, color: accent, size: 19)),
-              const SizedBox(width: 11),
-              const Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('LUMIÈRE', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, letterSpacing: 2.1)),
-                Text('PRO PHOTO WORKSPACE', style: TextStyle(fontSize: 8, color: Colors.white38, letterSpacing: 1.45)),
-              ])),
-              IconButton(tooltip: 'Open photo', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add_photo_alternate_outlined), onPressed: open),
-              const SizedBox(width: 4),
-              const SizedBox(width: 6),
-              FilledButton.icon(onPressed: exportSheet, icon: const Icon(Icons.file_download_outlined, size: 17), label: const Text('Export'), style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11), backgroundColor: accent, foregroundColor: const Color(0xFF171717))),
-            ]),
-          ),
-          Expanded(
-              child: Center(
-                  child: ready
-                      ? Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF08090B),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: const Color(0xFF30333A)),
-                            ),
-                            child: Stack(
-                              children: [
-                                Positioned.fill(
-                                  child: InteractiveViewer(
-                                    transformationController: _viewTransform,
-                                    minScale: 1,
-                                    maxScale: 5,
-                                    panEnabled: true,
-                                    scaleEnabled: true,
-                                    boundaryMargin: const EdgeInsets.all(80),
-                                    child: Center(
-                                      child: GestureDetector(
-                                        onLongPressStart: (_) => setState(() => before = true),
-                                        onLongPressEnd: (_) => setState(() => before = false),
-                                        child: RotatedBox(
-                                          quarterTurns: rotationTurns,
-                                          child: AspectRatio(
-                                            aspectRatio: image!.width / image!.height,
-                                            child: CustomPaint(
-                                              painter: _P((c, s) {
-                                                if (before) {
-                                                  c.drawImageRect(
-                                                    image!,
-                                                    Rect.fromLTWH(0, 0, image!.width.toDouble(), image!.height.toDouble()),
-                                                    Offset.zero & s,
-                                                    Paint(),
-                                                  );
-                                                } else {
-                                                  drawShader(c, s, image!, prog!, p);
-                                                }
-                                              }, repaintKey: Object.hash(
-                                                image!.hashCode, prog.hashCode, before, rotationTurns,
-                                                Object.hashAll(p.entries.map((e) => Object.hash(e.key, e.value))),
-                                              )),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Positioned(
-                                  top: 10, right: 10,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(color: const Color(0xCC191B20), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white12)),
-                                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                      IconButton(tooltip: 'Crop & aspect ratio', onPressed: cropSheet, icon: const Icon(Icons.crop_rounded, color: accent)),
-                                      IconButton(tooltip: 'Rotate left', onPressed: rotateLeft, icon: const Icon(Icons.rotate_left_rounded, color: accent)),
-                                      IconButton(tooltip: 'Rotate right', onPressed: rotateRight, icon: const Icon(Icons.rotate_right_rounded, color: accent)),
-                                      IconButton(tooltip: 'Reset view and rotation', onPressed: resetView, icon: const Icon(Icons.fit_screen_rounded, color: Colors.white70)),
-                                    ]),
-                                  ),
-                                ),
-                                Positioned(
-                                  bottom: 10, left: 10,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                    decoration: BoxDecoration(color: const Color(0xCC191B20), borderRadius: BorderRadius.circular(20)),
-                                    child: ValueListenableBuilder<Matrix4>(
-                                      valueListenable: _viewTransform,
-                                      builder: (context, matrix, child) => Text(
-                                        '${(matrix.getMaxScaleOnAxis() * 100).round()}%  ·  Hold to compare',
-                                        style: const TextStyle(fontSize: 10, color: Colors.white70),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      : Column(mainAxisSize: MainAxisSize.min, children: [
-                          const Text('◐', style: TextStyle(fontSize: 44, color: Colors.white54)),
-                          const SizedBox(height: 8),
-                          Text(
-                            shaderLoading
-                                ? 'Preparing photo engine…'
-                                : (shaderError ?? 'A considered workspace for your photography.\nPrivate editing, crafted with precision.'),
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: Colors.white54),
-                          ),
-                          const SizedBox(height: 14),
-                          if (!shaderLoading && shaderError == null)
-                            FilledButton(onPressed: open, child: const Text('Open a photo')),
-                          if (shaderError != null)
-                            OutlinedButton(onPressed: _loadShader, child: const Text('Retry photo engine')),
-                        ]))),
-          Container(
-              decoration: const BoxDecoration(color: Color(0xFF181A1F), border: Border(top: BorderSide(color: Color(0xFF343840))), borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-              padding: const EdgeInsets.only(top: 13, bottom: 9),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                if (mode == 'crop')
-                  Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8), child: Row(children: [
-                    Expanded(child: Text('Crop ratio: $cropPreset', style: const TextStyle(color: Colors.white70, fontSize: 12))),
-                    OutlinedButton.icon(onPressed: cropSheet, icon: const Icon(Icons.crop, size: 16), label: const Text('Choose ratio')),
-                  ])),
-                if (ready && mode != 'presets')
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 7),
-                    child: Row(children: [
-                      Expanded(child: Text(
-                        {'edit': 'LIGHT & DETAIL', 'hsl': 'COLOR MIXER', 'curves': 'TONE CURVES', 'crop': 'COMPOSITION'}[mode] ?? 'EDITING',
-                        style: const TextStyle(fontSize: 10, letterSpacing: 1.35, color: Colors.white54, fontWeight: FontWeight.w700),
-                      )),
-                      if (mode == 'edit') Text('ADJUSTMENTS', style: TextStyle(fontSize: 9, letterSpacing: 1.1, color: accent.withOpacity(.75), fontWeight: FontWeight.w700)),
-                    ]),
+        child: LayoutBuilder(builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final height = constraints.maxHeight;
+          // Use a side inspector only when there is enough width to preserve
+          // a genuinely useful image preview. Small landscape phones use a
+          // compact bottom inspector instead of squeezing the photograph.
+          final landscapeWorkspace = width >= 640 && width > height * 1.12;
+          if (landscapeWorkspace) {
+            const minPreviewWidth = 320.0;
+            final maxPanelWidth = math.max(210.0, width - minPreviewWidth);
+            final preferredPanelWidth = width * (width >= 900 ? .32 : .36);
+            final panelWidth = preferredPanelWidth.clamp(
+              math.min(220.0, maxPanelWidth),
+              math.min(width >= 1100 ? 380.0 : 320.0, maxPanelWidth),
+            ).toDouble();
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Column(
+                    children: [
+                      _buildHeader(compact: true),
+                      Expanded(child: _buildPreview()),
+                    ],
                   ),
-                if (mode == 'edit')
-                  Padding(padding: const EdgeInsets.symmetric(horizontal: 18), child: Row(children: [
-                    SizedBox(width: 86, child: Text(tool.$2, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600))),
-                    Expanded(child: Slider(min: tool.$3, max: 100, value: p[cur]!, onChanged: (v) => setState(() { p[cur] = v; preset = ''; }))),
-                    GestureDetector(onTap: () => setState(() => p[cur] = 0), child: SizedBox(width: 40, child: Text('${p[cur]!.round()}', textAlign: TextAlign.right))),
-                  ])),
-                if (mode == 'hsl') ...[
-                  SizedBox(height: 42, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
-                    for (var i = 0; i < hslColors.length; i++) selectorChip(hslColors[i], hslIndex == i, () => setState(() => hslIndex = i)),
-                  ])),
-                  valueSlider('Hue', 'h$hslIndex'),
-                  valueSlider('Saturation', 's$hslIndex'),
-                  valueSlider('Luminance', 'l$hslIndex'),
-                ],
-                if (mode == 'curves') ...[
-                  SizedBox(height: 42, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
-                    for (var i = 0; i < curveChannels.length; i++) selectorChip(curveChannels[i], curveChannel == i, () => setState(() { curveChannel = i; curvePoint = 2; })),
-                  ])),
-                  _curveEditor(),
-                ],
-                if (mode == 'presets' && ready) ...[
-                  Padding(padding: const EdgeInsets.fromLTRB(16, 4, 12, 5), child: Row(children: [
-                    const Icon(Icons.auto_awesome, color: accent, size: 16), const SizedBox(width: 7),
-                    Expanded(child: Text('LUMIÈRE SMART MATCH 2.0  ·  $aiPresetNote', maxLines: 2, style: const TextStyle(fontSize: 10, color: Colors.white60))),
-                    IconButton(tooltip: 'Analyze photo again', visualDensity: VisualDensity.compact,
-                      onPressed: analyzingPhoto || image == null ? null : () => _analyzeForPresets(image!),
-                      icon: analyzingPhoto ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh, size: 17, color: accent)),
-                  ])),
-                  if (photoAnalysis != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 7), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Wrap(spacing: 6, runSpacing: 5, children: [
-                      _analysisPill('Exposure', photoAnalysis!.exposureLabel),
-                      _analysisPill('Tones', photoAnalysis!.contrastLabel),
-                      _analysisPill('Color', photoAnalysis!.colorLabel),
-                      _analysisPill('Clipped highlights', '${(photoAnalysis!.highlightClip * 100).toStringAsFixed(1)}%'),
-                      _analysisPill('Clipped shadows', '${(photoAnalysis!.shadowClip * 100).toStringAsFixed(1)}%'),
-                    ]),
-                    if (photoAnalysis!.explanation.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 5), child: Text(photoAnalysis!.explanation, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9, color: Colors.white38))),
-                    const Padding(padding: EdgeInsets.only(top: 4), child: Text('ON-DEVICE STATISTICAL ANALYSIS · NO UPLOAD', style: TextStyle(fontSize: 8, letterSpacing: .8, color: Colors.white30))),
-                  ])),
-                  SizedBox(height: 76, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
-                    for (final n in aiPresetSuggestions) thumb(n),
-                  ])),
-                  SizedBox(height: 38, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
-                    for (final cat in presetGroups.keys) selectorChip(cat, presetCategory == cat, () => setState(() => presetCategory = cat)),
-                  ])),
-                ],
-                SizedBox(height: mode == 'edit' ? 54 : (mode == 'crop' ? 44 : 96), child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    children: mode == 'edit'
-                        ? [for (final t in tools) chip(t.$1, t.$2)]
-                        : (mode == 'presets' && ready ? [for (final n in (presetGroups[presetCategory] ?? presetGroups['All']!)) thumb(n)] : []))),
-                Padding(padding: const EdgeInsets.fromLTRB(10, 4, 10, 2), child: Row(children: [
-                  for (final entry in [('edit', 'Tune', Icons.tune_rounded), ('hsl', 'Color', Icons.palette_outlined), ('curves', 'Curves', Icons.show_chart_rounded), ('presets', 'Looks', Icons.auto_awesome_outlined), ('crop', 'Crop', Icons.crop_rounded)])
-                    Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: _modeButton(entry.$1, entry.$2, entry.$3))),
-                  IconButton(tooltip: 'Reset all adjustments', onPressed: () => setState(() { p = full({}); preset = 'Original'; }), icon: const Icon(Icons.restart_alt_rounded, color: Colors.white54)),
-                ])),
-              ])),
-        ]),
+                ),
+                SizedBox(
+                  width: panelWidth,
+                  height: height,
+                  child: _buildControlPanel(landscape: true),
+                ),
+              ],
+            );
+          }
+          final compactHeight = height < 650;
+          return Column(
+            children: [
+              _buildHeader(compact: compactHeight || width < 380),
+              Expanded(child: _buildPreview()),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: height * (compactHeight ? .46 : .50),
+                  minHeight: math.min(compactHeight ? 124.0 : 150.0, height * .28),
+                ),
+                child: _buildControlPanel(landscape: compactHeight),
+              ),
+            ],
+          );
+        }),
       ),
     );
   }
+}
 }
