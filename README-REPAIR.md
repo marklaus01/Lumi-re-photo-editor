@@ -43,3 +43,18 @@ Preset Studio: 40 original adjustment recipes in organized categories. Smart Mat
 
 ## Offline Smart Match 2.0
 The Looks panel now reports estimated exposure class, tonal contrast, color saturation, clipped highlight/shadow percentages, and locally ranked preset suggestions. It samples the decoded image on-device and does not upload it. The current engine is statistical and rule-based; it does not yet identify semantic subjects/scenes with a trained neural model.
+
+
+## Smart Match 2.0 reliability notes
+Analysis runs locally on a scaled preview (maximum edge 512 px) to reduce memory use. Generation tokens prevent stale analysis results from being applied after a newer image is opened or re-analysis is requested. Concurrent image-picker operations are also guarded so only the latest request can replace the editor image. The red/blue channel comparison is only a rough image color-bias heuristic; it does not measure Kelvin or determine the correct white balance.
+
+## Responsive UI update
+The editor now adapts its workspace based on available width and height. In landscape, the photo preview occupies the main area and editing controls move into a right-side panel. In portrait, the editor keeps the preview above a bounded lower panel whose content can scroll independently from the mode navigation. The preview is clipped to its rounded frame, and rotated images use the source aspect ratio within `RotatedBox` so the visual orientation is handled by layout.
+
+Please test on a narrow Android phone in portrait, the same phone in landscape, and a tablet or desktop-sized window. Crop and export dialogs should also be checked on short landscape screens.
+
+
+### Responsive UI reliability repair
+Crop and Export sheets now use bounded, scrollable layouts with safe-area and keyboard-inset padding. The tone-curve graph is shorter in landscape, and the landscape inspector width adapts to preserve preview space. The portrait control panel is capped to leave more room for the photo. Validate on actual short-height Android devices and tablets after building.
+## Responsive UI notes
+The workspace uses a side inspector only when the available width is at least 640 logical pixels and sufficiently landscape-shaped. Smaller landscape phones use the compact bottom inspector. The mode navigation can scroll horizontally when panel width is constrained.
