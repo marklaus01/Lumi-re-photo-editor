@@ -59,3 +59,34 @@ Validation: ZIP integrity and source-level checks only; Flutter/GLSL compilation
 - Improved preset suggestions using multiple measured image characteristics.
 - Added a compact analysis summary and re-analyze control in Looks.
 - Analysis runs on the decoded image on-device; no image upload or network request is made. This is statistical/rule-based analysis, not a trained neural-network model or semantic scene recognition.
+
+
+## Smart Match 2.0 reliability repair
+- Prevent stale analysis results from replacing recommendations for a newer photo.
+- Prevent overlapping file-picker operations from replacing the latest selected image.
+- Analyze a bounded 512px thumbnail to reduce temporary RGBA memory use.
+- Clarify that RGB warmth is a weak color-bias hint, not a Kelvin/white-balance measurement.
+- Improve workflow diagnostics so Dart/Gradle failures are not automatically reported as network errors.
+
+## Responsive workspace refinement
+- Reworked the editor shell for portrait and landscape layouts.
+- Landscape uses a dedicated right-side editing panel and a larger central preview.
+- Portrait retains a full-width lower editing panel with a bounded, scrollable content area.
+- Reduced toolbar and navigation density for compact layouts.
+- Improved rotated-photo preview aspect handling and clipped preview overlays to the preview surface.
+- Kept all editing modes, preset recommendations, and offline analysis controls available in both orientations.
+
+Validation note: source delimiter checks and ZIP integrity checks were performed. Flutter compilation and physical-device layout testing remain required.
+
+
+## Responsive UI reliability repair
+- Made Crop and Export sheets scrollable and safe-area aware on short screens and landscape devices.
+- Reduced tone-curve graph height in landscape to preserve editing workspace space.
+- Adjusted landscape inspector width to retain a usable photo preview on smaller devices.
+- Capped portrait control-panel height more conservatively.
+## Responsive UI refinement
+- Improved landscape breakpoint so small landscape phones retain a bottom inspector instead of an undersized preview.
+- Adaptive side-panel sizing preserves a minimum photo-preview width.
+- Made editing-mode navigation horizontally scrollable to avoid narrow-panel overflow.
+- Reduced compact tone-curve graph height for short screens.
+- Corrected responsive panel decoration construction.
